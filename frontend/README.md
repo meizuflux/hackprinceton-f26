@@ -50,10 +50,11 @@ Browser history and direct links work; Caddy falls back to the app for these rou
 - `src/api/chat.ts` and `src/components/useCaseChat.ts`: chat adapter and hook; contract in [CHAT.md](CHAT.md).
 - `src/api/files.ts`: source index built from citations already in `CaseData`.
 - `src/routing.ts`: route parsing, `casePath()` and `insightsPath()`.
-- `src/App.tsx`: the board, top bar and review dock. `src/components/CaseWorkspace.tsx`: sections and the left toolbar.
+- `src/App.tsx`: app routes, case queries and session projects. `src/components/WorkspaceRoute.tsx`: case loading, errors and replay handoff. `src/components/CaseWorkspace.tsx`: sections and the left toolbar.
+- `src/components/Board.tsx`: canvas and top bar; `useStoryBoard.ts` owns folded groups and card expansion, and `ReviewDock.tsx` displays analysis and cited sources.
 - `src/components/board-layout.ts`, `board-colors.ts`, `board-focus.ts`, `CanvasMinimap.tsx`, `BoardLegend.tsx`: presentation-only layout, colour coding, focus and overview.
 - `src/components/insights-sections.ts`: groups API data into the Insights tabs.
-- `src/onboarding/`: landing page and project manager, with their own styles.
+- `src/onboarding/`: landing page, project manager and upload dialog. `useCaseUpload.ts` keeps the upload draft and job polling at app scope.
 - `src/styles/`: tokens (`base.css`), workspace, evidence cards, review dock and upload styles.
 
 TanStack Query loads cases and polls job status. UI components never import fixtures.

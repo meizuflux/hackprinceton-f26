@@ -1,0 +1,126 @@
+import { LoaderCircle } from "lucide-react";
+import type { CaseData } from "../api/types";
+import type { SessionProject } from "../onboarding/Onboarding";
+import { ReplayedCase } from "../replay/ReplayedCase";
+import { casePath, type AppRoute } from "../routing";
+import { Board } from "./Board";
+import { CaseWorkspace } from "./CaseWorkspace";
+import type { Selection } from "./Inspector";
+import { WorkspaceNavigation } from "./WorkspaceNavigation";
+
+export function WorkspaceRoute({
+  route,
+  navigate,
+  data,
+  opening,
+  notReady,
+  notFound,
+  error,
+  onRetry,
+  projects,
+  projectName,
+  focusSelection,
+  onFocusSelection,
+}: {
+  route: Extract<AppRoute, { kind: "case" | "not-found" }>;
+  navigate: (path: string) => void;
+  data: CaseData | undefined;
+  opening: boolean;
+  notReady: boolean;
+  notFound: boolean;
+  error: Error | null;
+  onRetry: () => void;
+  projects: SessionProject[];
+  projectName: string | undefined;
+  focusSelection: Selection | null;
+  onFocusSelection: (selection: Selection | null) => void;
+}) {
+  return (
+    <div className="app-shell">
+      {(route.kind !== "case" ||
+        (!data && !notReady && opening) ||
+        notFound) && (
+        <WorkspaceNavigation
+          navigate={navigate}
+          projects={projects}
+          activeCaseId={route.kind === "case" ? route.caseId : undefined}
+        />
+      )}
+      <main className="workspace-main">
+        {route.kind === "not-found" || notFound ? (
+          <div className="center-state">
+            <h2>
+              {route.kind === "not-found" ? "Page not found" : "Case not found"}
+            </h2>
+            <button
+              className="button button-primary"
+              onClick={() => navigate("/")}
+            >
+              Go home
+            </button>
+          </div>
+        ) : opening ? (
+          <div className="center-state">
+            <LoaderCircle className="spin" />
+            <h2>Opening evidence workspace…</h2>
+          </div>
+        ) : error && !notReady ? (
+          <div className="center-state">
+            <h2>Couldn’t load the case</h2>
+            <p>{error.message}</p>
+            <button className="button button-primary" onClick={onRetry}>
+              Try again
+            </button>
+          </div>
+        ) : (
+          <ReplayedCase
+            caseId={route.caseId}
+            data={data}
+            title={projectName ?? route.caseId}
+            fallback={
+              <div className="center-state">
+                <h2>This case is still being analysed</h2>
+                <button className="button button-primary" onClick={onRetry}>
+                  Check again
+                </button>
+              </div>
+            }
+          >
+            {(shown, context) => (
+              <CaseWorkspace
+                key={route.caseId}
+                data={shown}
+                view={route.view ?? "board"}
+                sourceId={route.sourceId}
+                insightsTab={route.insightsTab}
+                navigate={navigate}
+                onFocusOnBoard={(selection) => {
+                  onFocusSelection(selection);
+                  if (route.view) navigate(casePath(route.caseId));
+                }}
+                projectName={projectName}
+              >
+                <Board
+                  // The story is laid out from complete data, so the board starts afresh when a replay ends.
+                  key={context.growing ? "replay-growing" : "settled"}
+                  layoutData={context.layoutData}
+                  growing={context.growing}
+                  hud={context.hud}
+                  data={shown}
+                  active={!route.view}
+                  focusSelection={focusSelection}
+                  onClearFocusSelection={() => onFocusSelection(null)}
+                  projectName={projectName}
+                  onAskQuestion={() => navigate(casePath(route.caseId, "chat"))}
+                  onOpenSource={(sourceId) =>
+                    navigate(casePath(route.caseId, "evidence", sourceId))
+                  }
+                />
+              </CaseWorkspace>
+            )}
+          </ReplayedCase>
+        )}
+      </main>
+    </div>
+  );
+}
