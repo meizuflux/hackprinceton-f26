@@ -28,7 +28,13 @@
 </p>
 
 > [!NOTE]
-> MapleTrace is a HackPrinceton Fall 2026 prototype. All case data is fictional, and the live site has no accounts or authentication, so upload fictional data only.
+> MapleTrace is a HackPrinceton Fall 2026 prototype. The live site is a public, read-only demo of the fictional Kestrel case: no accounts or sign-in, and the UI offers no uploads.
+
+<img src=".github/assets/landing-hero.png" alt="The MapleTrace landing page: Evidence, connected. Reasoning, defensible, with the Explore the demo case button and an example contradiction between a statement and a badge record." width="100%">
+
+<img src=".github/assets/evidence-board-key-finding.png" alt="The Kestrel evidence board in story view with the Analysis dock open on the Key finding: an interview statement — At home, a quiet night — checked against 33 cited records, with supporting evidence and possible reasons." width="100%">
+
+<img src=".github/assets/raw-evidence-cited-row.png" alt="Raw evidence showing badge_bldg_e.csv with its SHA-256 manifest check, the citation EV-070 event_id=BDG-000614 resolving to row 615, and that row highlighted in the table." width="100%">
 
 ## What it is
 
@@ -197,6 +203,8 @@ make backend-test        # pytest, including a full Kestrel ingestion
 make data-verify         # rebuild the case and check every file hash
 ```
 
+ZIP and binary output is platform-dependent: the committed archive was built on Windows, and ZIP metadata, Pillow and ffmpeg differ per platform (see [generator/EVALUATION.md](generator/EVALUATION.md), P1 item 1). A `make data-verify` hash mismatch on another machine may therefore be platform drift rather than corruption.
+
 The pipeline also runs from the command line, from `backend/`:
 
 ```sh
@@ -241,7 +249,7 @@ The production deployment at [mapletrace.work](https://mapletrace.work) runs the
 | [backend/README.md](backend/README.md) | Ingestion, reasoning pipeline, LLM layer and cache, HTTP API |
 | [backend/TRACE.md](backend/TRACE.md) | Run trace contract used by the replay |
 | [backend/MEDIA.md](backend/MEDIA.md) | Photo and video evidence contract |
-| [backend/LLM_COSTS.md](backend/LLM_COSTS.md) | Measured cost of an LLM analysis and estimated chat cost |
+| [backend/LLM_COSTS.md](backend/LLM_COSTS.md) | Measured cost of the LLM analysis and case chat |
 | [generator/README.md](generator/README.md) | Case generator and the rules for changing it |
 | [generator/EVALUATION.md](generator/EVALUATION.md) | Known consistency issues in the generated case |
 | [cases/kestrel/README.md](cases/kestrel/README.md) | The Kestrel case contents (generated) |
