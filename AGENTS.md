@@ -142,6 +142,7 @@ Rules and durable decisions for agents working in this repository. How-to materi
 - Data lives in the `mapletrace-data` volume at `/data`; the image runs as a non-root user.
 - The frontend image is built with `VITE_API_BASE_URL=/api` (`mock` is a build arg). Caddy serves the frontend and strips `/api` the way Vite does; its `max_size` must follow `MAPLETRACE_MAX_UPLOAD_MB`.
 - Only the frontend is published, on `127.0.0.1:5173`. `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` are optional.
+- Production (`scripts/compose.vultr.yaml`) runs `MAPLETRACE_READ_ONLY=true` with `MAPLETRACE_RATE_LIMIT=60` (60 POSTs per minute per client IP), and Caddy (`frontend/Caddyfile`) serves the security headers — nosniff, framing, referrer, permissions policy, HSTS and the page Content-Security-Policy — for the read-only demo at mapletrace.work.
 
 ## Specification change approval
 

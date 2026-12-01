@@ -8,6 +8,10 @@ services:
       MAPLETRACE_DATA: /data
       MAPLETRACE_MAX_UPLOAD_MB: "100"
       MAPLETRACE_CORS: ${MAPLETRACE_CORS:-}
+      # The public deployment is a read-only live demo: uploads, added evidence and overrides are
+      # rejected, and POSTs are capped per client IP. The demo and chat stay open (backend/README.md).
+      MAPLETRACE_READ_ONLY: "true"
+      MAPLETRACE_RATE_LIMIT: "60"
       MAPLETRACE_INVESTIGATOR_MODEL: ${MAPLETRACE_INVESTIGATOR_MODEL:-${MAPLETRACE_LLM_MODEL:-anthropic:claude-sonnet-5-5}}
       MAPLETRACE_CHAT_MODEL: ${MAPLETRACE_CHAT_MODEL:-}
       MAPLETRACE_VISION_MODEL: ${MAPLETRACE_VISION_MODEL:-}

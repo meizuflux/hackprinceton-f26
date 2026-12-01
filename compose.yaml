@@ -20,6 +20,10 @@ services:
       # export it or use a git-ignored .env.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      # Local compose stays read-write by default. The public deployment (scripts/compose.vultr.yaml)
+      # sets these for real; uncomment to run this stack read-only too (backend/README.md).
+      # MAPLETRACE_READ_ONLY: "true"
+      # MAPLETRACE_RATE_LIMIT: "60"
     volumes:
       - mapletrace-data:/data
     healthcheck:

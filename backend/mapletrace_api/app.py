@@ -24,6 +24,11 @@ Run:  uvicorn mapletrace_api.app:app --reload --port 8000      (from backend/)
     POST /cases/{caseId}/overrides       record a correction -> re-analysis job
 
 Case data lives under $MAPLETRACE_DATA (default backend/data/cases/<caseId>/). Evidence is never modified.
+
+Two per-request deployment flags (see "deployment gates" below): a truthy MAPLETRACE_READ_ONLY turns the API
+into the read-only public demo (403 read_only on POST /upload, /cases/{caseId}/evidence and /cases/{caseId}/overrides,
+404 on /docs, /redoc and /openapi.json; POST /demo and POST /cases/{caseId}/chat stay open), and
+MAPLETRACE_RATE_LIMIT caps POSTs per minute per client IP (429 rate_limited; 0, the default, disables it).
 """
 
 from __future__ import annotations
@@ -37,9 +42,11 @@ import sqlite3
 import tarfile
 import tempfile
 import threading
+import time
 import traceback
 import uuid
 import zipfile
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -76,11 +83,6 @@ DEMO_ARCHIVE = REPO / "cases" / "kestrel" / "kestrel_case_upload.zip"
 DEMO_CASE_ID = "kestrel-demo"
 
 app = FastAPI(title="Mapletrace API", version="0.1.0")
-app.add_middleware(CORSMiddleware, allow_methods=["*"], allow_headers=["*"],
-                   allow_origins=os.environ.get("MAPLETRACE_CORS", "http://localhost:5173,http://127.0.0.1:5173").split(","))
-
-
-chat_service = ChatService()
 
 
 class ApiError(Exception):
@@ -88,14 +90,115 @@ class ApiError(Exception):
         self.status, self.code, self.message = status, code, message
 
 
+def _error_response(status: int, code: str, message: str) -> JSONResponse:
+    """The one error envelope: {"error": {"code", "message"}}."""
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+
+
 @app.exception_handler(ApiError)
 async def _api_error(_: Request, exc: ApiError):
-    return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}})
+    return _error_response(exc.status, exc.code, exc.message)
 
 
 @app.exception_handler(HTTPException)
 async def _http_error(_: Request, exc: HTTPException):
-    return JSONResponse(status_code=exc.status_code, content={"error": {"code": "http_error", "message": str(exc.detail)}})
+    return _error_response(exc.status_code, "http_error", str(exc.detail))
+
+
+# --------------------------------------------------------------------------- deployment gates
+# Read-only mode, docs hiding and a per-IP POST rate limit for the public deployment (mapletrace.work).
+# Both flags are read from the environment per request, so tests can toggle them without rebuilding
+# the app; with the defaults (flag off, rate limit 0) this gate changes nothing. Registration order
+# matters: Starlette's add_middleware inserts at the front, so registering CORS after this gate puts
+# CORS on the outside and a gated 403/429/404 still leaves through it with its Allow-Origin header.
+# A user middleware sits above Starlette's ExceptionMiddleware, so ApiError cannot be raised from
+# here; _error_response builds the exact envelope the ApiError handler above produces.
+
+_READ_ONLY_VALUES = ("true", "1", "yes")          # MAPLETRACE_READ_ONLY, case-insensitive
+_DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+_MUTATING_POST = re.compile(r"/cases/[^/]+/(?:evidence|overrides)")
+_RATE_WINDOW_S = 60.0                              # MAPLETRACE_RATE_LIMIT is "per minute"
+_RATE_MAX_CLIENTS = 1000                           # the per-IP table stays bounded whatever the traffic
+_rate_hits: dict[str, deque] = {}
+_rate_lock = threading.Lock()
+
+
+def _read_only_mode() -> bool:
+    return (os.environ.get("MAPLETRACE_READ_ONLY", "") or "").strip().lower() in _READ_ONLY_VALUES
+
+
+def _rate_limit_per_minute() -> int:
+    """MAPLETRACE_RATE_LIMIT: max POSTs per minute per client IP. 0 (the default) or a value that is
+    not an integer disables tracking entirely, so local dev, seeding and the test suite never see it."""
+    try:
+        return max(0, int((os.environ.get("MAPLETRACE_RATE_LIMIT", "") or "0").strip()))
+    except ValueError:
+        return 0
+
+
+def _client_ip(request: Request) -> str:
+    """The client as the reverse proxy saw it: Caddy appends the peer address to X-Forwarded-For, so
+    the rightmost entry is the real client and anything to its left was supplied by the caller.
+    Without the header (direct local use, TestClient) take the direct peer."""
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+    if forwarded:
+        return forwarded
+    return request.client.host if request.client else "unknown"
+
+
+def _evict_rate_clients(now: float) -> None:
+    """Drop IPs with nothing left in the window, then the least recently seen (caller holds the lock)."""
+    for ip in [k for k, hits in _rate_hits.items() if not hits or now - hits[-1] >= _RATE_WINDOW_S]:
+        del _rate_hits[ip]
+    overflow = len(_rate_hits) - _RATE_MAX_CLIENTS + 1
+    if overflow > 0:
+        for ip in sorted(_rate_hits, key=lambda k: _rate_hits[k][-1])[:overflow]:
+            del _rate_hits[ip]
+
+
+def _post_within_limit(ip: str, limit: int, now: float) -> bool:
+    """Sliding log of this IP's POSTs over the last minute. Thread-safe (the API runs threaded): one
+    lock guards the deque and the table, and eviction keeps memory bounded. A denied POST is not
+    recorded, so a rejected burst cannot extend its own ban beyond the sliding window. `limit <= 0`
+    records nothing."""
+    if limit <= 0:
+        return True
+    with _rate_lock:
+        hits = _rate_hits.get(ip)
+        if hits is None:
+            if len(_rate_hits) >= _RATE_MAX_CLIENTS:
+                _evict_rate_clients(now)
+            hits = deque()
+            _rate_hits[ip] = hits
+        while hits and now - hits[0] >= _RATE_WINDOW_S:
+            hits.popleft()
+        if len(hits) >= limit:
+            return False
+        hits.append(now)
+        return True
+
+
+@app.middleware("http")
+async def _deployment_gates(request: Request, call_next):
+    if request.method == "POST":
+        limit = _rate_limit_per_minute()
+        if limit and not _post_within_limit(_client_ip(request), limit, time.monotonic()):
+            return _error_response(429, "rate_limited", f"at most {limit} POSTs per minute from one client address")
+    if _read_only_mode():
+        path = request.url.path
+        if path in _DOCS_PATHS or path.startswith("/docs/"):
+            return _error_response(404, "http_error", "Not Found")  # exactly what an unknown path returns
+        if request.method == "POST" and (path == "/upload" or _MUTATING_POST.fullmatch(path)):
+            return _error_response(403, "read_only", "this deployment is read-only: uploads, added evidence and "
+                                 "investigator overrides are disabled; the demo, chat and every read keep working")
+    return await call_next(request)
+
+
+app.add_middleware(CORSMiddleware, allow_methods=["*"], allow_headers=["*"],
+                   allow_origins=os.environ.get("MAPLETRACE_CORS", "http://localhost:5173,http://127.0.0.1:5173").split(","))
+
+
+chat_service = ChatService()
 
 
 def _now() -> str:

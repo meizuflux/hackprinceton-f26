@@ -256,6 +256,13 @@ uvicorn mapletrace_api.app:app --port 8000      # CORS allows localhost:5173 and
 
 Errors are always `{"error": {"code", "message"}}`. Uploads are capped at `MAPLETRACE_MAX_UPLOAD_MB` (default 100). LLM models are set per role; see [Choosing models](#choosing-models). Case data lives under `$MAPLETRACE_DATA/cases/<caseId>/` (default `backend/data/`): uploads, numbered ingestion and analysis versions, and `overrides.jsonl`.
 
+Two deployment flags, both read from the environment per request (toggling needs no restart) and both off by default, so local development, `make backend-seed-kestrel` and the test suite are unaffected:
+
+- **`MAPLETRACE_READ_ONLY`** — truthy (`true`, `1` or `yes`, case-insensitive) turns the API into the read-only public demo: `POST /upload`, `POST /cases/{caseId}/evidence` and `POST /cases/{caseId}/overrides` return `403 {"error": {"code": "read_only", "message": ...}}`, and `/docs`, `/redoc` and `/openapi.json` return the same `404` an unknown path returns, so the docs leave no trace. `POST /demo` (the product's entry point), `POST /cases/{caseId}/chat` (replay needs no key) and every GET keep working; the gate runs before routing and outside CORS, so gated responses still carry their `Access-Control-Allow-Origin` header.
+- **`MAPLETRACE_RATE_LIMIT`** — max POSTs per minute per client IP: a sliding one-minute window in a bounded, thread-safe table (idle clients are evicted; a rejected POST does not extend its own ban). Over the limit returns `429 {"error": {"code": "rate_limited", "message": ...}}`. The client is the rightmost `X-Forwarded-For` entry (the address the trusted reverse proxy appended; anything to its left came from the caller), else the direct peer. `0` (the default) or a value that is not an integer disables counting entirely, so nothing is tracked unless it is configured.
+
+`scripts/compose.vultr.yaml` sets `MAPLETRACE_READ_ONLY=true` and `MAPLETRACE_RATE_LIMIT=60` for the public deployment at mapletrace.work (Caddy serves the security headers there); the root `compose.yaml` carries both as commented-out examples. Neither is read from `scripts/.env` — changing them means editing the compose file.
+
 ### Board fields
 
 `board.json` is the frontend's `CaseData` plus these fields. The frontend types most of them; it does not yet use `timeline`, `changes` or `overrides`.
