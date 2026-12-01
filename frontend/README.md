@@ -49,6 +49,7 @@ Browser history and direct links work; Caddy falls back to the app for these rou
 - `src/api/client.ts`: adapter selection and the mock jobs. `src/api/fixtures.ts`: the mock's fictional case.
 - `src/api/chat.ts` and `src/components/useCaseChat.ts`: chat adapter and hook; contract in [CHAT.md](CHAT.md).
 - `src/api/files.ts`: source index built from citations already in `CaseData`.
+- `src/components/AppErrorBoundary.tsx`: app-level React error boundary (wraps `App` in `src/main.tsx`); a render error degrades to a recoverable fallback screen.
 - `src/routing.ts`: route parsing, `casePath()` and `insightsPath()`.
 - `src/App.tsx`: the board, top bar and review dock. `src/components/CaseWorkspace.tsx`: sections and the left toolbar.
 - `src/components/board-layout.ts`, `board-colors.ts`, `board-focus.ts`, `CanvasMinimap.tsx`, `BoardLegend.tsx`: presentation-only layout, colour coding, focus and overview.
