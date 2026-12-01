@@ -32,14 +32,27 @@ import hashlib
 import json
 import threading
 import time
+import warnings
 from pathlib import Path
 from typing import Any, Literal, Optional, Sequence
 
+from langchain_core._api import LangChainBetaWarning
 from langchain_core.caches import BaseCache
 from langchain_core.load import dumps, loads
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration
 
 CACHE_DIR = Path(__file__).resolve().parents[1] / "llm_cache"
 Mode = Literal["record", "replay"]
+
+# The classes the cache is allowed to deserialize, derived by enumerating every serialized
+# class id (`lc`/`id`) in the committed caches under backend/llm_cache/*.jsonl: each entry is
+# an AIMessage nested in a ChatGeneration, and nothing else. An explicit allowlist keeps
+# replay byte-identical while failing closed, and silences langchain-core's
+# pending-deprecation notice about the default for `allowed_objects`.
+REPLAY_CLASSES: tuple[type, ...] = (AIMessage, ChatGeneration)
+# Process-wide lock around warnings.catch_warnings(), which mutates sys.modules['warnings'].filters globally.
+_WARNINGS_LOCK = threading.Lock()
 
 
 # $ per million tokens (Sonnet 5.5, backend/LLM_COSTS.md)
@@ -141,7 +154,13 @@ class ReplayCache(BaseCache):
                 self.misses += 1
                 self._started[(threading.get_ident(), key)] = time.monotonic()
         if raw is not None:
-            gens = loads(raw)
+            # `loads` is @beta()-decorated, so it announces its beta status once per
+            # process whatever the allowlist says; ignore only that notice around this
+            # call, under a module lock because catch_warnings copies and restores the
+            # global filter list across all cache instances.
+            with _WARNINGS_LOCK, warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=LangChainBetaWarning)
+                gens = loads(raw, allowed_objects=REPLAY_CLASSES)
             if self.listener:
                 self.listener({"tag": tag, "replayed": True, "generations": gens, "latency_ms": latency, "key": key})
             return gens
