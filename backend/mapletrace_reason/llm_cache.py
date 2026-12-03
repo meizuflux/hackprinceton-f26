@@ -13,6 +13,11 @@ Two fields are left out of the key: message `id`s, which LangGraph sometimes gen
 `usage_metadata.total_cost`, which LangChain adds to every cached response it returns. A replayed response goes back
 into the agent's history, so without this the next request would differ from the recorded one.
 
+Corrupt or truncated JSONL lines are skipped when the cache loads, so every intact entry around them still replays;
+`stats()` reports the skipped-line count as `corrupt`. A replay-only run still raises `CacheMiss` for a request whose
+line was lost. In record mode a new entry is written on its own line even when the file's last line was truncated,
+so the append cannot swallow the next response.
+
 Timing and cost (for the run trace, backend/TRACE.md): a recorded entry may carry `latency_ms`, the wall time of the
 original call, stored beside the response (never part of the key; older entries without it still load). `call_stats`
 turns a response (or a chat message) into the camelCase numbers the trace and the chat `steps` show. Entries without a
@@ -150,16 +155,44 @@ class ReplayCache(BaseCache):
         self._entries: dict[str, str] = {}
         self._latency: dict[str, float] = {}   # key -> recorded latency_ms (absent for older entries)
         self._started: dict[tuple, float] = {}  # (thread, key) -> monotonic start of a live call
+        self.corrupt = 0                       # malformed JSONL lines skipped while loading
+        self._needs_newline = False            # the file ends mid-line; append must start a fresh line
         # `listener(info)` is called for every response served or recorded: {tag, replayed, generations,
         # latency_ms (None when unknown), key}. The run trace uses it; it never changes what the cache returns.
         self.listener = None
-        if self.path.exists():
-            for line in self.path.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    row = json.loads(line)
-                    self._entries[row["key"]] = row["generations"]
-                    if row.get("latency_ms") is not None:
-                        self._latency[row["key"]] = row["latency_ms"]
+        self._load()
+
+    def _load(self) -> None:
+        """Load every intact entry, counting bad lines instead of failing the whole cache."""
+        if not self.path.exists():
+            return
+        try:
+            data = self.path.read_bytes()
+        except OSError:
+            self.corrupt += 1
+            return
+        self._needs_newline = bool(data) and not data.endswith(b"\n")
+        for raw in data.split(b"\n"):
+            if not raw.strip():
+                continue
+            try:
+                # Strict UTF-8: replacing invalid bytes would silently mutate a recorded response.
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                self.corrupt += 1
+                continue
+            try:
+                row = json.loads(line)
+                key, generations = row["key"], row["generations"]
+            except (KeyError, TypeError, ValueError):
+                self.corrupt += 1
+                continue
+            if not isinstance(key, str) or not isinstance(generations, str):
+                self.corrupt += 1
+                continue
+            self._entries[key] = generations
+            if row.get("latency_ms") is not None:
+                self._latency[key] = row["latency_ms"]
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -206,6 +239,9 @@ class ReplayCache(BaseCache):
             self.path.parent.mkdir(parents=True, exist_ok=True)
             row = {"key": key, "generations": raw, **({"latency_ms": latency} if latency is not None else {})}
             with self.path.open("a", encoding="utf-8") as f:
+                if self._needs_newline:  # never concatenate a new entry onto a truncated final line
+                    f.write("\n")
+                    self._needs_newline = False
                 f.write(json.dumps(row) + "\n")
         if self.listener:
             self.listener({"tag": tag, "replayed": False, "generations": list(return_val), "latency_ms": latency, "key": key})
@@ -220,7 +256,7 @@ class ReplayCache(BaseCache):
 
     def stats(self) -> dict:
         return {"file": self.path.name, "mode": self.mode, "entries": len(self._entries), "hits": self.hits,
-                "misses": self.misses, "recorded": self.recorded}
+                "misses": self.misses, "recorded": self.recorded, "corrupt": self.corrupt}
 
 
 class _Tagged(BaseCache):

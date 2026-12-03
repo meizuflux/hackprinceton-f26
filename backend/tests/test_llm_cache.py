@@ -31,7 +31,7 @@ def test_record_then_replay(tmp_path):
     with pytest.raises(CacheMiss):
         model.invoke("a different question")
     assert replay.stats() == {"file": "abc.jsonl", "mode": "replay", "entries": 1, "hits": 1, "misses": 1,
-                              "recorded": 0}
+                              "recorded": 0, "corrupt": 0}
 
 
 def test_record_reuses_cached_responses(tmp_path):
@@ -71,6 +71,69 @@ def test_multi_turn_replay(tmp_path):
     replay = _model(ReplayCache(path, "replay"), [])
     first = replay.invoke([HumanMessage("q")])  # comes back with total_cost=0
     assert replay.invoke([HumanMessage("q"), first, HumanMessage("more")]).content == "two"
+
+
+def _entry(prompt: str, text: str) -> tuple[str, str]:
+    from langchain_core.load import dumps
+    from langchain_core.outputs import ChatGeneration
+
+    return request_key(prompt, "model"), dumps([ChatGeneration(message=AIMessage(text))])
+
+
+def test_malformed_line_is_skipped_but_valid_entries_still_replay(tmp_path):
+    """One truncated line must not discard the recorded responses around it."""
+    path = tmp_path / "abc.jsonl"
+    first_key, first_raw = _entry("first", "one")
+    second_key, second_raw = _entry("second", "two")
+    path.write_text("\n".join([json.dumps({"key": first_key, "generations": first_raw}),
+                               '{"key": "truncated',
+                               json.dumps({"key": second_key, "generations": second_raw})]) + "\n",
+                    encoding="utf-8")
+
+    cache = ReplayCache(path, "replay")
+    assert cache.stats()["entries"] == 2 and cache.stats()["corrupt"] == 1
+    assert cache.lookup("first", "model")[0].message.content == "one"
+    assert cache.lookup("second", "model")[0].message.content == "two"
+    with pytest.raises(CacheMiss):
+        cache.lookup("lost", "model")  # the truncated response is a strict replay miss, never a silent None
+
+
+def test_recording_after_a_truncated_tail_keeps_both_entries(tmp_path):
+    """Appending must start a fresh line after a truncated final line instead of swallowing the new entry."""
+    path = tmp_path / "abc.jsonl"
+    first_key, first_raw = _entry("first", "one")
+    path.write_text(json.dumps({"key": first_key, "generations": first_raw}) + "\n" + '{"key": "cut',
+                    encoding="utf-8")
+    record = ReplayCache(path, "record")
+    assert record.stats()["entries"] == 1 and record.stats()["corrupt"] == 1
+
+    from langchain_core.load import dumps
+    from langchain_core.outputs import ChatGeneration
+    record.update("second", "model", [ChatGeneration(message=AIMessage("two"))])
+
+    replay = ReplayCache(path, "replay")
+    assert replay.stats()["entries"] == 2 and replay.stats()["corrupt"] == 1
+    assert replay.lookup("first", "model")[0].message.content == "one", "the original key still resolves"
+    assert replay.lookup("second", "model")[0].message.content == "two", "the new entry is on its own line"
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 3
+
+
+def test_invalid_utf8_in_a_recorded_line_is_corrupt_not_mutated(tmp_path):
+    """Replacing undecodable bytes would silently change a recorded answer; skip the line and keep the others."""
+    path = tmp_path / "abc.jsonl"
+    writer = _model(ReplayCache(path, "record"), ["MUTATE_ME", "keep me"])
+    writer.invoke("first question")
+    writer.invoke("second question")
+
+    data = path.read_bytes()
+    assert b"MUTATE_ME" in data
+    path.write_bytes(data.replace(b"MUTATE_ME", b"mut\xffated"))
+
+    cache = ReplayCache(path, "replay")
+    assert cache.stats()["entries"] == 1 and cache.stats()["corrupt"] == 1
+    assert _model(cache, []).invoke("second question").content == "keep me", "surrounding entries still replay"
+    with pytest.raises(CacheMiss):
+        _model(cache, []).invoke("first question")
 
 
 def test_deserialization_uses_an_explicit_allowlist(tmp_path):

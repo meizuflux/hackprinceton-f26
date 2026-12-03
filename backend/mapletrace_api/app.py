@@ -511,14 +511,13 @@ def _demo_current(case_dir: Path, snapshot_sha: str) -> bool:
     return bool(ingest_dirs) and all((case_dir / d / "trace.jsonl").exists() for d in ingest_dirs)
 
 
-@app.post("/demo")
-def open_demo(request: Request, background: BackgroundTasks):
+def install_demo(background: BackgroundTasks) -> dict:
     """Install the committed Kestrel snapshot (ingestion + analysis with recorded LLM results), then reuse it until the
     snapshot changes. A stale install (other snapshot, or no run trace) is replaced; its investigator overrides
     (`overrides.jsonl`) are kept and re-applied by a re-analysis job (`jobId` in the reply).
 
-    The demo entry point stays reachable without a token so the public page keeps working."""
-    _guard(request, DEMO_LIMITER, require_token=False)
+    Request-independent so the offline chat CLI can bootstrap a temporary data directory without constructing an HTTP
+    Request; `open_demo` keeps the HTTP access guard around it."""
     case_dir = _cases() / DEMO_CASE_ID
     if not DEMO_SNAPSHOT.exists():
         if (case_dir / "case.json").exists():
@@ -566,6 +565,14 @@ def open_demo(request: Request, background: BackgroundTasks):
         background.add_task(_reanalyse, job_id, DEMO_CASE_ID, meta["versions"][meta["latest"]])
         return {"caseId": DEMO_CASE_ID, "jobId": job_id}
     return {"caseId": DEMO_CASE_ID}
+
+
+@app.post("/demo")
+def open_demo(request: Request, background: BackgroundTasks):
+    """Install or reuse the demo snapshot. The demo entry point stays reachable without a token so the public page
+    keeps working; the rate limit still applies."""
+    _guard(request, DEMO_LIMITER, require_token=False)
+    return install_demo(background)
 
 
 @app.get("/status/{job_id}")
@@ -768,29 +775,41 @@ def get_audit_chain(case_id: str):
         ingest = verify_run(ingest_dir)
         checks += [{"source": "ingest", **c} for c in ingest["checks"]]
         ingest_head = ingest["head"]
-    except (OSError, KeyError, ValueError) as exc:
+    except (OSError, KeyError, ValueError, TypeError, sqlite3.Error) as exc:
         checks.append({"source": "ingest", "ok": False, "message": f"ingestion run could not be verified: {exc}"})
         ingest_head = GENESIS_HASH
 
-    def rows(db: Path, source: str) -> list[dict]:
-        con = _ro(db)
+    def rows(db: Path, source: str) -> tuple[list[dict], Optional[str]]:
+        """Read the audit entries; a corrupt or schema-less database is a failed check, not an API fault."""
         try:
-            return [{"seq": r["seq"], "time": r["ts_utc"], "stage": r["stage"], "action": r["action"],
-                     "fileId": r["file_id"], "detail": json.loads(r["detail_json"] or "{}"), "hash": r["entry_hash"],
-                     "prevHash": r["prev_hash"], "source": source}
-                    for r in con.execute("SELECT * FROM audit_log ORDER BY seq")]
-        finally:
-            con.close()
+            con = _ro(db)
+            try:
+                return [{"seq": r["seq"], "time": r["ts_utc"], "stage": r["stage"], "action": r["action"],
+                         "fileId": r["file_id"], "detail": json.loads(r["detail_json"] or "{}"), "hash": r["entry_hash"],
+                         "prevHash": r["prev_hash"], "source": source}
+                        for r in con.execute("SELECT seq, ts_utc, stage, action, file_id, detail_json, prev_hash, "
+                                             "entry_hash FROM audit_log ORDER BY seq")], None
+            finally:
+                con.close()
+        except (sqlite3.Error, ApiError, ValueError, TypeError) as exc:
+            return [], f"{source} audit log could not be read: {getattr(exc, 'message', exc)}"
 
-    entries = rows(ingest_dir / "case.db", "ingest")
+    entries, ingest_read_error = rows(ingest_dir / "case.db", "ingest")
+    if ingest_read_error:
+        checks.append({"source": "ingest", "ok": False, "message": ingest_read_error})
     if (analysis_dir / "analysis.db").exists():
-        con = _ro(analysis_dir / "analysis.db")
         try:
-            ok, msg = verify_audit_chain(con, start=ingest_head)
-        finally:
-            con.close()
+            con = _ro(analysis_dir / "analysis.db")
+            try:
+                ok, msg = verify_audit_chain(con, start=ingest_head)
+            finally:
+                con.close()
+        except (sqlite3.Error, ApiError) as exc:
+            ok, msg = False, f"analysis audit log could not be verified: {getattr(exc, 'message', exc)}"
         checks.append({"source": "analysis", "ok": ok, "message": "analysis audit log: " + msg})
-        analysis = rows(analysis_dir / "analysis.db", "analysis")
+        analysis, analysis_read_error = rows(analysis_dir / "analysis.db", "analysis")
+        if analysis_read_error:
+            checks.append({"source": "analysis", "ok": False, "message": analysis_read_error})
         written = next((e for e in reversed(analysis) if e["action"] == "outputs_written"), None)
         if written:
             for name, sha in written["detail"].items():

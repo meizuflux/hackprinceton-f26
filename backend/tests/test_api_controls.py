@@ -6,6 +6,7 @@ temporary data root, as the other API tests do, so they cannot touch backend/dat
 
 import importlib
 import json
+import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -180,6 +181,17 @@ def test_demo_stays_reachable_with_a_token_and_replay_only_policy(api):
     appmod.API_TOKEN = "deployment-token"
     r = client.post("/demo")
     assert r.status_code == 200 and r.json()["caseId"] == "kestrel-demo"
+
+
+def test_demo_http_guard_still_rate_limits_while_the_cli_helper_does_not(api):
+    from fastapi import BackgroundTasks
+
+    appmod, client = api
+    appmod.DEMO_LIMITER = appmod._RateLimiter(1)
+    assert client.post("/demo").json()["caseId"] == "kestrel-demo"
+    _assert_envelope(client.post("/demo"), 429, "rate_limited")
+    # The request-independent install helper has no Request to guard; the HTTP handler keeps the guard.
+    assert appmod.install_demo(BackgroundTasks())["caseId"] == "kestrel-demo"
 
 
 def test_bearer_token_protects_mutating_endpoints(api):
@@ -391,6 +403,81 @@ def test_next_analysis_version_directories_are_unique_under_threads(tmp_path):
     assert sorted(n for n, _ in got) == list(range(1, 9))
     assert len({d.name for _, d in got}) == 8
     assert all((tmp_path / "analysis" / d.name).is_dir() for _, d in got)
+
+
+# --------------------------------------------------------------------- audit verification of damaged databases
+def _chain(client, case_id):
+    r = client.get(f"/cases/{case_id}/audit-chain")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_audit_chain_reports_a_corrupt_ingest_database_as_failed(uploaded):
+    appmod, client, case_id = uploaded
+    ingest_dir, _ = appmod._latest_dirs(case_id)
+    (ingest_dir / "case.db").write_bytes(b"this is not a sqlite database")
+
+    body = _chain(client, case_id)
+    assert body["verified"] is False
+    assert any(c["source"] == "ingest" and not c["ok"] for c in body["checks"])
+    assert all(e["source"] == "analysis" for e in body["entries"]), "readable analysis entries are still returned"
+
+
+def test_audit_chain_reports_schema_less_databases_as_failed(uploaded):
+    appmod, client, case_id = uploaded
+    ingest_dir, analysis_dir = appmod._latest_dirs(case_id)
+    for db in (ingest_dir / "case.db", analysis_dir / "analysis.db"):
+        db.write_bytes(b"")  # a valid empty SQLite file with no audit_log table
+
+    body = _chain(client, case_id)
+    assert body["verified"] is False and body["entries"] == []
+    failed = {c["source"] for c in body["checks"] if not c["ok"]}
+    assert {"ingest", "analysis"} <= failed
+
+
+def test_audit_chain_reports_a_corrupt_analysis_database_as_failed(uploaded):
+    appmod, client, case_id = uploaded
+    _, analysis_dir = appmod._latest_dirs(case_id)
+    (analysis_dir / "analysis.db").write_bytes(b"this is not a sqlite database")
+
+    body = _chain(client, case_id)
+    assert body["verified"] is False
+    assert any(c["source"] == "analysis" and not c["ok"] for c in body["checks"])
+    assert all(e["source"] == "ingest" for e in body["entries"])
+
+
+def test_audit_chain_reports_a_partial_empty_audit_schema_as_failed(uploaded):
+    """A table with missing columns must fail even when it has no rows to index into."""
+    appmod, client, case_id = uploaded
+    ingest_dir, analysis_dir = appmod._latest_dirs(case_id)
+    for db in (ingest_dir / "case.db", analysis_dir / "analysis.db"):
+        con = sqlite3.connect(db)
+        con.execute("DROP TABLE audit_log")
+        con.execute("CREATE TABLE audit_log (seq INTEGER PRIMARY KEY, ts_utc TEXT)")
+        con.commit()
+        con.close()
+
+    body = _chain(client, case_id)
+    assert body["verified"] is False and body["entries"] == []
+    failed = {c["source"] for c in body["checks"] if not c["ok"]}
+    assert {"ingest", "analysis"} <= failed
+
+
+def test_audit_chain_treats_an_analysis_db_open_error_as_a_failed_check(uploaded, monkeypatch):
+    appmod, client, case_id = uploaded
+    _, analysis_dir = appmod._latest_dirs(case_id)
+    target = (analysis_dir / "analysis.db").resolve()
+    real_ro = appmod._ro
+
+    def ro(db):
+        if Path(db).resolve() == target:
+            raise appmod.ApiError(404, "db_not_found", "analysis db vanished")
+        return real_ro(db)
+
+    monkeypatch.setattr(appmod, "_ro", ro)
+    body = _chain(client, case_id)
+    assert body["verified"] is False
+    assert any(c["source"] == "analysis" and not c["ok"] and "vanished" in c["message"] for c in body["checks"])
 
 
 # --------------------------------------------------------------------- finding 17: status paths
