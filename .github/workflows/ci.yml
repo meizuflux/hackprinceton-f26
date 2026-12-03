@@ -1,64 +1,51 @@
 name: CI
 
-# Required checks for every pull request and for pushes to master. The commands mirror the
-# root Makefile targets (frontend-test, frontend-build, backend-test, vultr-test) so a green
-# local run and a green CI run mean the same thing.
-#
-# `make data-verify` is deliberately not part of this workflow. It rebuilds the generated
-# case byte for byte and compares media, ZIP and library versions, so it needs a runner with
-# the exact generator toolchain. It stays a release/PR check on a pinned machine until that
-# environment is confirmed reproducible in CI.
-
 on:
   push:
     branches: [master]
   pull_request:
-  workflow_dispatch:
+    branches: [master]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   frontend:
-    name: Frontend (test and build)
+    name: Frontend tests and build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
-      - run: bun run --bun test
-      - run: bun run --bun build
+          bun-version: 1.4.4 # matches frontend/package.json packageManager
+      - run: make frontend-install
+      - run: make frontend-test
+      - run: make frontend-build
 
   backend:
-    name: Backend (tests)
+    name: Backend tests
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.12"
-          enable-cache: true
-      - run: uv sync --locked
-      - run: uv run --locked python -m pytest -q tests
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+      # tests/test_vision.py records video frames with an ffmpeg binary
+      # (mapletrace_reason/vision.py); never PyAV, which changes cache keys.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # uv reads backend/.python-version (3.12); make backend-install runs
+      # `uv sync --locked` into backend/.venv, then backend-test runs pytest
+      # (including a full Kestrel ingestion). No `make data-verify` here:
+      # its ZIP hashes are platform-dependent.
+      - run: make backend-install
+      - run: make backend-test
 
-  deployment-scripts:
-    name: Deployment scripts
+  deploy-scripts:
+    name: Deployment script tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
       - run: make vultr-test
