@@ -326,6 +326,8 @@ export interface TracePage {
   timing: "recorded" | "estimated" | "live";
   events: TraceEvent[];
   next: number;
+  /** Human-readable failure detail when `status` is "failed". Optional: older servers omit it. */
+  message?: string;
 }
 export interface UploadResult {
   jobId: string;

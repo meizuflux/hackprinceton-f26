@@ -113,6 +113,7 @@ import { casePath, useRouter } from "./routing";
 import { WorkspaceNavigation } from "./components/WorkspaceNavigation";
 import { CaseTitle, CaseWorkspace } from "./components/CaseWorkspace";
 import { AskWidget } from "./components/AskWidget";
+import { ErrorBoundary, ErrorFallback } from "./components/ErrorBoundary";
 import { AnalysisEntries } from "./components/AnalysisEntries";
 import { HeadlinePanel } from "./components/HeadlinePanel";
 import { resolveHeadline } from "./components/headline";
@@ -121,6 +122,7 @@ import { replayRequested, requestReplay } from "./replay/intent";
 import { RUN_PANEL_EVENT } from "./replay/ReplayHud";
 import { useStoryMorph } from "./replay/useStoryMorph";
 import { UploadConfirm, type AnalysisMode } from "./onboarding/UploadConfirm";
+import { uploadErrorMessage } from "./onboarding/upload-error";
 import { UPLOADS_ENABLED, UPLOADS_OFF_REASON } from "./config";
 import {
   Landing,
@@ -1712,6 +1714,7 @@ export default function App() {
   const [projects, setProjects] = useState<SessionProject[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+  const [failedCaseId, setFailedCaseId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -1719,6 +1722,9 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const routeCaseId = route.kind === "case" ? route.caseId : undefined;
+  const markCaseFailed = useCallback(() => {
+    if (routeCaseId) setFailedCaseId(routeCaseId);
+  }, [routeCaseId]);
   const caseQuery = useQuery({
     queryKey: ["case", routeCaseId ?? "latest"],
     queryFn: () => api.getCase(routeCaseId),
@@ -1730,7 +1736,9 @@ export default function App() {
       count < 2 && (!isApiError(error) || error.status >= 500),
     // A case opened while its import still runs becomes loadable when it finishes.
     refetchInterval: (query) =>
-      isApiError(query.state.error, "not_ready") ? 1500 : false,
+      isApiError(query.state.error, "not_ready") && routeCaseId !== failedCaseId
+        ? 1500
+        : false,
   });
   const healthQuery = useQuery({
     queryKey: ["health"],
@@ -1882,13 +1890,7 @@ export default function App() {
       setJobId(result.jobId);
       setUploadedCaseId(result.caseId ?? null);
     } catch (e) {
-      setError(
-        isApiError(e, "needs_api_key")
-          ? "Live analysis needs an Anthropic API key on the server. Choose the free replay instead, or ask the server owner to configure a key."
-          : e instanceof Error
-            ? e.message
-            : "Upload failed. Try again.",
-      );
+      setError(uploadErrorMessage(e));
       setUploading(false);
     }
   }
@@ -2009,76 +2011,97 @@ export default function App() {
                 </button>
               </div>
             ) : route.kind === "case" ? (
-              <ReplayedCase
-                caseId={route.caseId}
-                data={caseQuery.data}
-                title={
-                  projects.find((project) => project.caseId === route.caseId)
-                    ?.name ?? route.caseId
-                }
-                fallback={
-                  <div className="center-state">
-                    <h2>This case is still being analysed</h2>
-                    <button
-                      className="button button-primary"
-                      onClick={() => caseQuery.refetch()}
-                    >
-                      Check again
-                    </button>
-                  </div>
-                }
+              <ErrorBoundary
+                key={route.caseId}
+                fallback={(retry) => (
+                  <ErrorFallback
+                    title="This case could not be displayed"
+                    detail="The case data arrived, but the workspace failed to render. Your evidence is unchanged."
+                    onRetry={retry}
+                  />
+                )}
               >
-                {(shown, context) => (
-                  <CaseWorkspace
-                    key={route.caseId}
-                    data={shown}
-                    view={
-                      route.kind === "case" ? (route.view ?? "board") : "board"
-                    }
-                    sourceId={
-                      route.kind === "case" ? route.sourceId : undefined
-                    }
-                    insightsTab={
-                      route.kind === "case" ? route.insightsTab : undefined
-                    }
-                    navigate={navigate}
-                    onFocusOnBoard={(sel) => {
-                      setFocusSelection(sel);
-                      if (route.kind !== "case" || route.view) {
-                        navigate(casePath(route.caseId));
-                      }
-                    }}
-                    projectName={
-                      projects.find(
-                        (project) => project.caseId === route.caseId,
-                      )?.name
-                    }
-                  >
-                    <Board
-                      // The story is laid out from complete data, so the board starts afresh when a replay ends.
-                      key={context.growing ? "replay-growing" : "settled"}
-                      layoutData={context.layoutData}
-                      growing={context.growing}
-                      hud={context.hud}
+                <ReplayedCase
+                  caseId={route.caseId}
+                  data={caseQuery.data}
+                  title={
+                    projects.find((project) => project.caseId === route.caseId)
+                      ?.name ?? route.caseId
+                  }
+                  onProjects={() => navigate("/projects")}
+                  onRetry={() => void caseQuery.refetch()}
+                  onFailed={markCaseFailed}
+                  onNewProject={
+                    UPLOADS_ENABLED
+                      ? () => navigate("/projects/new")
+                      : undefined
+                  }
+                  fallback={
+                    <div className="center-state">
+                      <h2>This case is still being analysed</h2>
+                      <button
+                        className="button button-primary"
+                        onClick={() => caseQuery.refetch()}
+                      >
+                        Check again
+                      </button>
+                    </div>
+                  }
+                >
+                  {(shown, context) => (
+                    <CaseWorkspace
+                      key={route.caseId}
                       data={shown}
-                      active={route.kind === "case" && !route.view}
-                      focusSelection={focusSelection}
-                      onClearFocusSelection={() => setFocusSelection(null)}
+                      view={
+                        route.kind === "case"
+                          ? (route.view ?? "board")
+                          : "board"
+                      }
+                      sourceId={
+                        route.kind === "case" ? route.sourceId : undefined
+                      }
+                      insightsTab={
+                        route.kind === "case" ? route.insightsTab : undefined
+                      }
+                      navigate={navigate}
+                      onFocusOnBoard={(sel) => {
+                        setFocusSelection(sel);
+                        if (route.kind !== "case" || route.view) {
+                          navigate(casePath(route.caseId));
+                        }
+                      }}
                       projectName={
                         projects.find(
                           (project) => project.caseId === route.caseId,
                         )?.name
                       }
-                      onAskQuestion={() =>
-                        navigate(casePath(route.caseId, "chat"))
-                      }
-                      onOpenSource={(sourceId) =>
-                        navigate(casePath(route.caseId, "evidence", sourceId))
-                      }
-                    />
-                  </CaseWorkspace>
-                )}
-              </ReplayedCase>
+                    >
+                      <Board
+                        // The story is laid out from complete data, so the board starts afresh when a replay ends.
+                        key={context.growing ? "replay-growing" : "settled"}
+                        layoutData={context.layoutData}
+                        growing={context.growing}
+                        hud={context.hud}
+                        data={shown}
+                        active={route.kind === "case" && !route.view}
+                        focusSelection={focusSelection}
+                        onClearFocusSelection={() => setFocusSelection(null)}
+                        projectName={
+                          projects.find(
+                            (project) => project.caseId === route.caseId,
+                          )?.name
+                        }
+                        onAskQuestion={() =>
+                          navigate(casePath(route.caseId, "chat"))
+                        }
+                        onOpenSource={(sourceId) =>
+                          navigate(casePath(route.caseId, "evidence", sourceId))
+                        }
+                      />
+                    </CaseWorkspace>
+                  )}
+                </ReplayedCase>
+              </ErrorBoundary>
             ) : null}
           </main>
         </div>

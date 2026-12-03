@@ -144,7 +144,7 @@ def run(case, board: dict, cfg: dict, trace=None, audit=None) -> dict | None:
         requests += 1
         if trace:
             stats = call_stats(SimpleNamespace(usage_metadata=row.get("usage") or {}), row.get("latency_ms"),
-                               None if replayed else "live")
+                               None if replayed else "live", model=model)
             if replayed:
                 start, end = trace.replayed_call(stats["durationMs"])
                 trace.llm_call("display_labels", model, stats, True, end, start)

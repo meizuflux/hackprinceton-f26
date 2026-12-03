@@ -9,7 +9,7 @@ import {
 import { useState } from "react";
 import type { CaseData } from "../api/types";
 import { BrandMark } from "../components/BrandMark";
-import { UPLOADS_ENABLED, UPLOADS_OFF_REASON } from "../config";
+import { DEMO_CASE_ID, UPLOADS_ENABLED, UPLOADS_OFF_REASON } from "../config";
 import "./onboarding.css";
 
 export { LandingPage as Landing } from "./LandingPage";
@@ -43,8 +43,14 @@ export function ProjectManager({
   const matching = projects.filter((project) =>
     project.name.toLowerCase().includes(search.toLowerCase()),
   );
+  // Backend cases use the fixed demo ID; session projects (mock) use the fixture ID.
+  const demoCaseId = persistent ? DEMO_CASE_ID : data?.id;
   const hasFictionalCase =
-    data && projects.some((project) => project.caseId === data.id);
+    !!demoCaseId && projects.some((project) => project.caseId === demoCaseId);
+  // The empty live project list already offers the demo action; avoid duplicating it below.
+  const demoInEmptyState =
+    !UPLOADS_ENABLED && persistent && projects.length === 0;
+  const showDemo = !hasFictionalCase && !demoInEmptyState;
 
   return (
     <div className="onboarding project-page">
@@ -178,21 +184,29 @@ export function ProjectManager({
           </section>
         )}
 
-        {!persistent && !hasFictionalCase && data && (
+        {showDemo && (
           <section className="fictional-case">
             <div>
-              <h2>{data.title}</h2>
+              <h2>
+                {persistent
+                  ? "The Kestrel demo case"
+                  : (data?.title ?? "The fictional case")}
+              </h2>
               <p>
                 Fictional case · source-linked records, open questions, and an
                 audit trail.
               </p>
             </div>
             <button
-              className={`button ${UPLOADS_ENABLED ? "button-secondary" : "button-primary"}`}
+              className={`button ${UPLOADS_ENABLED && !persistent ? "button-secondary" : "button-primary"}`}
               disabled={opening}
               onClick={onDemo}
             >
-              {opening ? "Opening case…" : "Open case"}
+              {opening
+                ? "Opening case…"
+                : persistent
+                  ? "Open the Kestrel demo"
+                  : "Open case"}
               {!opening && <ArrowRight size={16} aria-hidden="true" />}
             </button>
           </section>

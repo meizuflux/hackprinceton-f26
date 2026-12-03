@@ -2,7 +2,7 @@
 name = "mapletrace-backend"
 version = "0.1.0"
 description = "MapleTrace backend: evidence ingestion, reasoning pipeline and HTTP API"
-requires-python = ">=3.11"
+requires-python = ">=3.11.4"
 dependencies = [
     # ingestion
     "pillow>=10",

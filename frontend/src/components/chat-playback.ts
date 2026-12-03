@@ -99,7 +99,7 @@ const toolTitles: Record<string, string> = {
 export function stepLabel(step: ChatStep): { title: string; detail: string } {
   if (step.type === "model_call") {
     return {
-      title: "Claude",
+      title: "Model call",
       detail: `${formatTokens(step.inputTokens)} in / ${formatTokens(step.outputTokens)} out · ${formatCost(step.costUsd)}`,
     };
   }

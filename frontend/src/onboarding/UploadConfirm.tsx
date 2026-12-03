@@ -7,7 +7,7 @@ const steps = [
   "Ingestion: every file is hashed and parsed into records.",
   "Deterministic rules: connections, findings, contradictions and gaps.",
   "Traditional ML: clustering and outlier signals.",
-  "Claude agent (deepagents): claim extraction, then an investigator that searches the records and records insights.",
+  "AI agent (deepagents): claim extraction, then an investigator that searches the records and records insights.",
 ];
 
 /** Explains what an upload will run and asks how to run the model stages. */
