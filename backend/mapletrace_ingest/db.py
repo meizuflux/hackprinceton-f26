@@ -219,7 +219,9 @@ def verify_audit_chain(conn: sqlite3.Connection, start: str = GENESIS_HASH) -> t
     continues from the ingestion head)."""
     prev = start
     count = 0
-    for row in conn.execute("SELECT * FROM audit_log ORDER BY seq"):
+    # Explicit columns so a partial audit_log schema fails even when the table is empty.
+    for row in conn.execute("SELECT seq, ts_utc, stage, action, file_id, detail_json, prev_hash, entry_hash "
+                            "FROM audit_log ORDER BY seq"):
         if row["prev_hash"] != prev:
             return False, f"chain broken at seq {row['seq']} (prev_hash mismatch)"
         payload = canonical_json([prev, row["ts_utc"], row["stage"], row["action"], row["file_id"], row["detail_json"]])

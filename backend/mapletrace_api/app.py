@@ -775,29 +775,41 @@ def get_audit_chain(case_id: str):
         ingest = verify_run(ingest_dir)
         checks += [{"source": "ingest", **c} for c in ingest["checks"]]
         ingest_head = ingest["head"]
-    except (OSError, KeyError, ValueError) as exc:
+    except (OSError, KeyError, ValueError, TypeError, sqlite3.Error) as exc:
         checks.append({"source": "ingest", "ok": False, "message": f"ingestion run could not be verified: {exc}"})
         ingest_head = GENESIS_HASH
 
-    def rows(db: Path, source: str) -> list[dict]:
-        con = _ro(db)
+    def rows(db: Path, source: str) -> tuple[list[dict], Optional[str]]:
+        """Read the audit entries; a corrupt or schema-less database is a failed check, not an API fault."""
         try:
-            return [{"seq": r["seq"], "time": r["ts_utc"], "stage": r["stage"], "action": r["action"],
-                     "fileId": r["file_id"], "detail": json.loads(r["detail_json"] or "{}"), "hash": r["entry_hash"],
-                     "prevHash": r["prev_hash"], "source": source}
-                    for r in con.execute("SELECT * FROM audit_log ORDER BY seq")]
-        finally:
-            con.close()
+            con = _ro(db)
+            try:
+                return [{"seq": r["seq"], "time": r["ts_utc"], "stage": r["stage"], "action": r["action"],
+                         "fileId": r["file_id"], "detail": json.loads(r["detail_json"] or "{}"), "hash": r["entry_hash"],
+                         "prevHash": r["prev_hash"], "source": source}
+                        for r in con.execute("SELECT seq, ts_utc, stage, action, file_id, detail_json, prev_hash, "
+                                             "entry_hash FROM audit_log ORDER BY seq")], None
+            finally:
+                con.close()
+        except (sqlite3.Error, ApiError, ValueError, TypeError) as exc:
+            return [], f"{source} audit log could not be read: {getattr(exc, 'message', exc)}"
 
-    entries = rows(ingest_dir / "case.db", "ingest")
+    entries, ingest_read_error = rows(ingest_dir / "case.db", "ingest")
+    if ingest_read_error:
+        checks.append({"source": "ingest", "ok": False, "message": ingest_read_error})
     if (analysis_dir / "analysis.db").exists():
-        con = _ro(analysis_dir / "analysis.db")
         try:
-            ok, msg = verify_audit_chain(con, start=ingest_head)
-        finally:
-            con.close()
+            con = _ro(analysis_dir / "analysis.db")
+            try:
+                ok, msg = verify_audit_chain(con, start=ingest_head)
+            finally:
+                con.close()
+        except (sqlite3.Error, ApiError) as exc:
+            ok, msg = False, f"analysis audit log could not be verified: {getattr(exc, 'message', exc)}"
         checks.append({"source": "analysis", "ok": ok, "message": "analysis audit log: " + msg})
-        analysis = rows(analysis_dir / "analysis.db", "analysis")
+        analysis, analysis_read_error = rows(analysis_dir / "analysis.db", "analysis")
+        if analysis_read_error:
+            checks.append({"source": "analysis", "ok": False, "message": analysis_read_error})
         written = next((e for e in reversed(analysis) if e["action"] == "outputs_written"), None)
         if written:
             for name, sha in written["detail"].items():

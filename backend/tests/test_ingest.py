@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "examples"))
 
 from mapletrace_ingest.__main__ import main as cli  # noqa: E402
 from mapletrace_ingest.classify import classify_table, classify_text  # noqa: E402
+from mapletrace_ingest.db import verify_audit_chain  # noqa: E402
 from mapletrace_ingest.intake import Limits, extract_zip  # noqa: E402
 from mapletrace_ingest.pipeline import ingest_zip  # noqa: E402
 from mapletrace_ingest.timeparse import HumanTimeResolver, parse_timestamp  # noqa: E402
@@ -172,3 +173,12 @@ def test_verify_detects_tampering(demo_run, capsys):
     con.commit()
     con.close()
     assert cli(["verify", str(out)]) == 1
+
+
+def test_verify_audit_chain_rejects_a_partial_schema_even_when_empty():
+    """A table that exists but lacks required columns must raise, not verify an empty log as correct."""
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE audit_log (seq INTEGER PRIMARY KEY, ts_utc TEXT)")
+    with pytest.raises(sqlite3.OperationalError):
+        verify_audit_chain(con)
+    con.close()
