@@ -182,6 +182,17 @@ def test_demo_stays_reachable_with_a_token_and_replay_only_policy(api):
     assert r.status_code == 200 and r.json()["caseId"] == "kestrel-demo"
 
 
+def test_demo_http_guard_still_rate_limits_while_the_cli_helper_does_not(api):
+    from fastapi import BackgroundTasks
+
+    appmod, client = api
+    appmod.DEMO_LIMITER = appmod._RateLimiter(1)
+    assert client.post("/demo").json()["caseId"] == "kestrel-demo"
+    _assert_envelope(client.post("/demo"), 429, "rate_limited")
+    # The request-independent install helper has no Request to guard; the HTTP handler keeps the guard.
+    assert appmod.install_demo(BackgroundTasks())["caseId"] == "kestrel-demo"
+
+
 def test_bearer_token_protects_mutating_endpoints(api):
     appmod, client = api
     appmod.API_TOKEN = "deployment-token"

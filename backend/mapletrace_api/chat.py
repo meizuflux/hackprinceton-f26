@@ -219,18 +219,23 @@ def record(argv=None) -> int:
     import shutil
     import tempfile
     data = tempfile.mkdtemp(prefix="mapletrace-chat-")
+    previous = os.environ.get("MAPLETRACE_DATA")
     os.environ["MAPLETRACE_DATA"] = data
     try:
         return _record(args.command)
     finally:
         shutil.rmtree(data, ignore_errors=True)
+        if previous is None:
+            os.environ.pop("MAPLETRACE_DATA", None)
+        else:
+            os.environ["MAPLETRACE_DATA"] = previous
 
 
 def _record(command: str) -> int:
     from mapletrace_api import app as api  # imported after MAPLETRACE_DATA is set
 
     from fastapi import BackgroundTasks
-    case_id = api.open_demo(BackgroundTasks())["caseId"]  # a fresh data dir: a clean install, no re-analysis job
+    case_id = api.install_demo(BackgroundTasks())["caseId"]  # fresh data dir: clean install, no re-analysis job
     ingest_dir, analysis_dir = api._latest_dirs(case_id)
     service = ChatService()
     chat = service.case_chat(case_id, ingest_dir, analysis_dir)

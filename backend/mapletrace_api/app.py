@@ -511,14 +511,13 @@ def _demo_current(case_dir: Path, snapshot_sha: str) -> bool:
     return bool(ingest_dirs) and all((case_dir / d / "trace.jsonl").exists() for d in ingest_dirs)
 
 
-@app.post("/demo")
-def open_demo(request: Request, background: BackgroundTasks):
+def install_demo(background: BackgroundTasks) -> dict:
     """Install the committed Kestrel snapshot (ingestion + analysis with recorded LLM results), then reuse it until the
     snapshot changes. A stale install (other snapshot, or no run trace) is replaced; its investigator overrides
     (`overrides.jsonl`) are kept and re-applied by a re-analysis job (`jobId` in the reply).
 
-    The demo entry point stays reachable without a token so the public page keeps working."""
-    _guard(request, DEMO_LIMITER, require_token=False)
+    Request-independent so the offline chat CLI can bootstrap a temporary data directory without constructing an HTTP
+    Request; `open_demo` keeps the HTTP access guard around it."""
     case_dir = _cases() / DEMO_CASE_ID
     if not DEMO_SNAPSHOT.exists():
         if (case_dir / "case.json").exists():
@@ -566,6 +565,14 @@ def open_demo(request: Request, background: BackgroundTasks):
         background.add_task(_reanalyse, job_id, DEMO_CASE_ID, meta["versions"][meta["latest"]])
         return {"caseId": DEMO_CASE_ID, "jobId": job_id}
     return {"caseId": DEMO_CASE_ID}
+
+
+@app.post("/demo")
+def open_demo(request: Request, background: BackgroundTasks):
+    """Install or reuse the demo snapshot. The demo entry point stays reachable without a token so the public page
+    keeps working; the rate limit still applies."""
+    _guard(request, DEMO_LIMITER, require_token=False)
+    return install_demo(background)
 
 
 @app.get("/status/{job_id}")

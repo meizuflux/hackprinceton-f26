@@ -3,6 +3,7 @@
 Every model here is a scripted fake; these tests never call the API."""
 
 import importlib
+import json
 import sys
 from pathlib import Path
 
@@ -183,3 +184,44 @@ def test_suggestions_follow_the_analysis():
     assert qs[0].startswith("Which explanations fit the key event Sat 17 Oct 22:51 at Door 4")
     assert qs[1].startswith("A's account conflicts with records:")
     assert qs[2] == "Who uses +15555550147?" and len(qs) == 3
+
+
+def test_offline_cli_bootstrap_installs_without_an_http_request_or_provider(tmp_path, monkeypatch, capsys):
+    """Issue #50: the offline bootstrap must not call the Request-taking handler, and replaying the bundled
+    Kestrel snapshot must never reach a provider."""
+    import mapletrace_api.app as appmod
+    import mapletrace_api.chat as chatmod
+
+    monkeypatch.setenv("MAPLETRACE_DATA", str(tmp_path / "cli-data"))
+    monkeypatch.setenv("MAPLETRACE_ALLOW_LIVE", "0")
+    for name in ("ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    importlib.reload(appmod)
+    importlib.reload(chatmod)
+
+    def http_handler_must_not_run(*args, **kwargs):
+        raise AssertionError("the offline bootstrap called the Request-taking HTTP handler")
+
+    monkeypatch.setattr(appmod, "open_demo", http_handler_must_not_run)
+
+    # Every request must be answered by the replay cache: a miss would call the real provider's generator.
+    from mapletrace_reason.llm import make_chat_model
+    model_cls = type(make_chat_model(chatmod.CHAT_MODEL, None, chatmod.CHAT_REASONING_EFFORT))
+
+    def no_generate(self, *args, **kwargs):
+        raise AssertionError("the replay attempted a live model call")
+
+    monkeypatch.setattr(model_cls, "_generate", no_generate)
+
+    assert chatmod._record("suggestions") == 0
+    state = json.loads(capsys.readouterr().out)
+    assert state["case_id"] == "kestrel-demo" and state["mode"] == "replay"
+    assert len(state["suggestions"]) == 4
+    assert all(s["recorded"] for s in state["suggestions"])
+    assert (tmp_path / "cli-data" / "cases" / "kestrel-demo" / "case.json").exists()
+
+    # The recording bootstrap shares the same install path; every answer replays without a model call.
+    assert chatmod._record("record") == 0
+    recorded = capsys.readouterr().out
+    assert "failed:" not in recorded
+    assert recorded.count("replayed") == 4
