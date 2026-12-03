@@ -330,4 +330,40 @@ assert_contains "$tmp/err" 'engine-probe' "real cold notice"
 [ ! -d "$cold_home/.impeccable/bin" ] || fail "real cold startup created an engine cache"
 pass "real launcher cold startup stays inside the hook budget"
 
+# 14. A session started below frontend/ keeps its session-relative paths.
+# Codex runs hooks with the session cwd, and a session may start anywhere in
+# the tree. The engine resolves frontend/.impeccable from any directory inside
+# frontend, so the adapter must not rewrite the cwd while leaving paths alone.
+set_frontend_config '{"buildPath":"code","detector":{"ignoreRules":[],"ignoreFiles":[],"ignoreValues":[]},"hook":{"enabled":true}}'
+post_payload "$tmp/frontend/src" nested-session components/__hook-test.css > "$tmp/payload"
+run_hook "$tmp/frontend/src" "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "nested session edit"
+assert_contains "$tmp/out" '[gradient-text]' "nested session edit"
+stop_payload "$tmp/frontend/src" nested-session > "$tmp/payload"
+run_hook "$tmp/frontend/src" "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '[overused-font]' "nested session Stop"
+pass "a session started below frontend/ keeps finding frontend files"
+
+# 15. The Windows manifest must survive Codex's outer `cmd /C "<line>"` wrap.
+# Codex wraps the hook line in one pair of quotes; any embedded quote is
+# mangled (openai/codex#38168), so the command must contain none.
+[ -f "$repo/.agents/skills/impeccable/scripts/codex-hook.ps1" ] || fail "missing codex-hook.ps1"
+[ -f "$repo/.agents/skills/impeccable/scripts/codex-hook.cmd" ] || fail "missing codex-hook.cmd"
+win_cmd=$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hooks"]; print(h["PostToolUse"][0]["hooks"][0].get("commandWindows",""))' "$repo/.codex/hooks.json")
+case $win_cmd in
+  *'"'*) fail "commandWindows contains embedded quotes that Codex's cmd /C wrap mangles" ;;
+esac
+case $win_cmd in
+  *-EncodedCommand*) : ;;
+  *) fail "commandWindows must use a quote-free launcher resolution" ;;
+esac
+! grep -Fq '< $' "$repo/.agents/skills/impeccable/scripts/codex-hook.ps1" || \
+  fail "codex-hook.ps1 uses unsupported PowerShell '<' input redirection"
+posix_cmd=$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hooks"]; print(h["PostToolUse"][0]["hooks"][0].get("command",""))' "$repo/.codex/hooks.json")
+case $posix_cmd in
+  *"git rev-parse --show-toplevel"*) : ;;
+  *) fail "POSIX command does not resolve the launcher from the Git root" ;;
+esac
+pass "hook manifests are quote-safe and resolve from the Git root"
+
 echo "All Codex hook tests passed."

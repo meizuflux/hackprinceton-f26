@@ -4,7 +4,17 @@
 # frontend/.impeccable/config.json, and never download the engine in the hook.
 $ErrorActionPreference = 'Stop'
 
-$raw = [Console]::In.ReadToEnd()
+# PowerShell 5.1 defaults console and pipeline encoding to the OEM code page.
+# Codex writes UTF-8 JSON and parses UTF-8 hook output, so decode stdin and
+# encode stdout as UTF-8 even when the process has no console.
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = $utf8
+$stdout = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
+$stdout.AutoFlush = $true
+function Write-Raw([string]$text) { $stdout.Write($text) }
+
+$stdin = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
+$raw = $stdin.ReadToEnd()
 if ([string]::IsNullOrWhiteSpace($raw)) { exit 0 }
 try { $payload = $raw | ConvertFrom-Json } catch { exit 0 }
 
@@ -110,20 +120,18 @@ function ConvertTo-FrontendPayload($item) {
 }
 
 function Invoke-Engine([string]$directory, [string]$json) {
-  $tmp = [IO.Path]::GetTempFileName()
-  [IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+  # PowerShell has no `<` input redirection; pipeline the JSON instead.
   $old = $env:IMPECCABLE_NO_DOWNLOAD
   $env:IMPECCABLE_NO_DOWNLOAD = '1'
   try {
     Push-Location $directory
     try {
-      $output = & $launcher hook < $tmp
+      $output = $json | & $launcher hook
       $code = $LASTEXITCODE
     } finally { Pop-Location }
   } finally {
     if ($null -eq $old) { Remove-Item Env:\IMPECCABLE_NO_DOWNLOAD -ErrorAction SilentlyContinue }
     else { $env:IMPECCABLE_NO_DOWNLOAD = $old }
-    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
   }
   return @{ Output = (($output | ForEach-Object { "$_" }) -join "`n"); Code = $code }
 }
@@ -147,33 +155,38 @@ function Write-Merged([string]$eventName, $rootResult, $frontendResult) {
   $rootText = Get-Context $rootResult.Output
   $frontendText = Get-Context $frontendResult.Output
   if ($rootText -and $frontendText) {
-    if ($rootText -eq $frontendText) { [Console]::Out.Write($rootResult.Output) }
+    if ($rootText -eq $frontendText) { Write-Raw $rootResult.Output }
     else {
       $merged = @{ hookSpecificOutput = @{ hookEventName = $eventName; additionalContext = $rootText + "`n`n" + $frontendText } }
-      [Console]::Out.Write(($merged | ConvertTo-Json -Compress -Depth 4))
+      Write-Raw ($merged | ConvertTo-Json -Compress -Depth 4)
     }
-  } elseif ($rootText) { [Console]::Out.Write($rootResult.Output) }
-  elseif ($frontendText) { [Console]::Out.Write($frontendResult.Output) }
+  } elseif ($rootText) { Write-Raw $rootResult.Output }
+  elseif ($frontendText) { Write-Raw $frontendResult.Output }
 }
 
 switch ($event) {
   'PostToolUse' {
     if (Test-FrontendPayload $payload) {
-      if ($hasFrontend) { $result = Invoke-Engine $frontend (ConvertTo-FrontendPayload $payload) }
+      if ($hasFrontend) {
+        # A session already inside frontend keeps its cwd and the paths Codex
+        # sent; the engine resolves the frontend project root from there.
+        if ($inFrontend) { $result = Invoke-Engine $cwd $raw }
+        else { $result = Invoke-Engine $frontend (ConvertTo-FrontendPayload $payload) }
+      }
       else { $result = Invoke-Engine $cwd $raw }
     } else { $result = Invoke-Engine $cwd $raw }
     Write-EngineNotice $result
-    [Console]::Out.Write($result.Output)
+    Write-Raw $result.Output
   }
   'Stop' {
     if ($inFrontend -and $hasFrontend) {
-      $result = Invoke-Engine $frontend (ConvertTo-FrontendPayload $payload)
+      $result = Invoke-Engine $cwd $raw
       Write-EngineNotice $result
-      [Console]::Out.Write($result.Output)
+      Write-Raw $result.Output
     } elseif (-not $hasFrontend) {
       $result = Invoke-Engine $cwd $raw
       Write-EngineNotice $result
-      [Console]::Out.Write($result.Output)
+      Write-Raw $result.Output
     } else {
       $rootResult = Invoke-Engine $cwd $raw
       $frontendResult = Invoke-Engine $frontend (ConvertTo-FrontendPayload $payload)
@@ -184,7 +197,7 @@ switch ($event) {
   }
   default {
     $result = Invoke-Engine $cwd $raw
-    [Console]::Out.Write($result.Output)
+    Write-Raw $result.Output
   }
 }
 

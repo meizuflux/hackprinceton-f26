@@ -8,8 +8,10 @@
 # while the pinned engine still owns detection, config parsing and output.
 #
 # Paths in hook stdin stay relative to the session cwd, because that is what
-# they mean to Codex. The frontend engine receives a copy whose cwd is the
-# frontend project and whose relative UI paths are rewritten to that project.
+# they mean to Codex. A session started in frontend/ or a directory below it
+# keeps that cwd: the engine resolves the frontend project root from any
+# directory inside it. Only a session outside frontend/ gets a copy whose cwd
+# is the frontend project and whose relative UI paths are rewritten to match.
 #
 # Set IMPECCABLE_NO_DOWNLOAD for hook runs so a cold engine download cannot
 # consume the five-second budget; run the launcher with engine-probe once
@@ -95,9 +97,11 @@ rewrite_for_frontend() {
     session_rewrite='s#"session_id"[[:space:]]*:[[:space:]]*"'"$escaped_session"'"#"session_id":"'"$frontend_session_id"'"#'
   fi
   if [ "$in_frontend" = 1 ]; then
-    sed -e "$session_rewrite" \
-      -e 's#"cwd"[[:space:]]*:[[:space:]]*"'"$escaped_cwd"'"#"cwd":"'"$escaped_frontend"'"#' \
-      "$payload" > "$frontend_payload"
+    # The session cwd may be frontend/ or a directory below it, and Codex
+    # paths are relative to that cwd. Keep them as sent; the engine resolves
+    # the frontend config, DESIGN.md and cache from the project root and
+    # normalizes the paths it reports.
+    sed -e "$session_rewrite" "$payload" > "$frontend_payload"
   else
     sed \
       -e "$session_rewrite" \
@@ -162,7 +166,11 @@ case "$event" in
     if payload_names_frontend; then
       if [ "$has_frontend_root" = 1 ]; then
         rewrite_for_frontend
-        run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+        if [ "$in_frontend" = 1 ]; then
+          run_engine "$frontend_payload" "$cwd" "$frontend_out"
+        else
+          run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+        fi
         notice_missing_engine "$engine_status"
         cat "$frontend_out"
       else
@@ -179,7 +187,7 @@ case "$event" in
   Stop)
     if [ "$in_frontend" = 1 ] && [ "$has_frontend_root" = 1 ]; then
       rewrite_for_frontend
-      run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+      run_engine "$frontend_payload" "$cwd" "$frontend_out"
       notice_missing_engine "$engine_status"
       cat "$frontend_out"
     elif [ "$has_frontend_root" != 1 ]; then
