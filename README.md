@@ -58,7 +58,7 @@ flowchart LR
     ingest["Ingest<br/>safe extraction, SHA-256,<br/>manifest check, parsers"] --> db[("case.db<br/>records with locators,<br/>UTC times, entities")]
     db --> ml["Classical ML signals<br/>DBSCAN, IsolationForest,<br/>TF-IDF + logistic regression,<br/>agglomerative clustering"]
     db --> rules["Rules<br/>findings, key events, timeline,<br/>claims, contradictions,<br/>explanations, gaps, next steps"]
-    rules --> agent["AI investigator (optional)<br/>deepagents + Claude,<br/>read-only tools, cited insights"]
+    rules --> agent["AI investigator (optional)<br/>deepagents + LLM,<br/>read-only tools, cited insights"]
     ml -.->|leads only| agent
     agent --> verify["Verification<br/>citations resolve,<br/>hashes match"]
     rules --> verify
@@ -106,7 +106,7 @@ Deterministic stages that need no API key and finish in seconds:
 
 ### 4. AI investigator (optional, `--llm`)
 
-A [deepagents](https://github.com/langchain-ai/deepagents) agent on Claude (`claude-sonnet-5-5` by default) explores the analysis through read-only tools (`search_records`, `get_record`, `list_explanations`, `list_open_questions`, `list_ml_signals`) in an in-memory sandbox with no file system or shell. It can write only through two guarded tools: `record_insight` rejects insights without valid record IDs and caps confidence by the number of independent sources, and `answer_question` can mark a gap partially resolved but never resolved. A verifier subagent checks citations. Claude also extracts claims from statements and describes photos and video frames; image descriptions are labelled as inferred and stay on the media cards.
+A [deepagents](https://github.com/langchain-ai/deepagents) agent (`anthropic:claude-sonnet-5-5` by default; configurable per role in `backend/mapletrace_reason/models.py`) explores the analysis through read-only tools (`search_records`, `get_record`, `list_explanations`, `list_open_questions`, `list_ml_signals`) in an in-memory sandbox with no file system or shell. It can write only through two guarded tools: `record_insight` rejects insights without valid record IDs and caps confidence by the number of independent sources, and `answer_question` can mark a gap partially resolved but never resolved. A verifier subagent checks citations. The configured LLM also extracts claims from statements and describes photos and video frames; image descriptions are labelled as inferred and stay on the media cards.
 
 Model responses are recorded per archive hash in `backend/llm_cache/` and committed, so uploading the Kestrel ZIP replays the agent for free and without a key. The same applies to the case chat's suggested questions.
 
@@ -149,7 +149,7 @@ The demo case is a corporate theft, but nothing in the pipeline is specific to p
 | API | FastAPI, Uvicorn |
 | Ingestion | Python 3.12 (3.11+), SQLite, Pillow, hachoir, pypdf, python-docx, defusedxml, python-dateutil |
 | Classical ML | NumPy, scikit-learn |
-| AI layer | LangChain deepagents, `langchain-anthropic`, Claude (`claude-sonnet-5-5`) |
+| AI layer | LangChain deepagents, `init_chat_model` (`langchain-anthropic`, `langchain-google-genai`; default `anthropic:claude-sonnet-5-5`) |
 | Case data | A deterministic Python generator (uv, PEP 723) that builds the fictional Kestrel case byte for byte |
 | Deployment | Docker Compose with Caddy (automatic HTTPS) on a Vultr VM, with daily backups to object storage |
 
@@ -186,7 +186,7 @@ make backend-install     # uv sync: backend/.venv from backend/uv.lock
 make dev                 # API on 127.0.0.1:8000 and Vite on 127.0.0.1:5173
 ```
 
-Open [localhost:5173](http://localhost:5173) and press **Explore demo case**. It opens the prepared Kestrel case instantly from a committed snapshot (`POST /demo`), including its recorded LLM results, with no API key. ZIP uploads are switched off in the UI for the demo (`UPLOADS_ENABLED` in `frontend/src/config.ts`); to ingest Kestrel from the command line, run `make backend-seed-kestrel`, which replays the recorded LLM responses. Set `ANTHROPIC_API_KEY` only for new LLM analyses and free-typed chat questions.
+Open [localhost:5173](http://localhost:5173) and press **Explore demo case**. It opens the prepared Kestrel case instantly from a committed snapshot (`POST /demo`), including its recorded LLM results, with no API key. ZIP uploads are switched off in the UI for the demo (`UPLOADS_ENABLED` in `frontend/src/config.ts`); to ingest Kestrel from the command line, run `make backend-seed-kestrel`, which replays the recorded LLM responses. Set `ANTHROPIC_API_KEY` (or the configured provider's key; see `backend/README.md`) only for new LLM analyses and free-typed chat questions.
 
 `make help` lists every target. The main checks:
 

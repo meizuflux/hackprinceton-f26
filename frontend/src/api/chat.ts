@@ -31,10 +31,11 @@ export type ChatStatus = {
   available: boolean;
   case_id?: string;
   authoritative?: boolean;
-  /** True when the server holds an API key, so typed questions call the model. */
+  /** True when the server holds an API key and allows live chat, so typed questions call the model. */
   live?: boolean;
   mode?: "live" | "replay";
   model?: string;
+  modelId?: string;
   suggestions?: ChatSuggestion[];
   reason?: string;
 };
@@ -57,6 +58,7 @@ export type ChatStep =
       inputTokens: number;
       outputTokens: number;
       costUsd: number;
+      costSource?: "priced" | "unpriced";
       durationMs: number;
       durationSource: "recorded" | "estimated" | "live";
     }
@@ -96,7 +98,10 @@ export function resolveChatBase(
   return shared ? shared.replace(/\/+$/, "") : "/api";
 }
 
-const configuredBase = import.meta.env.VITE_CHAT_API_BASE_URL?.trim();
+const hasChatBackend = Boolean(
+  import.meta.env.VITE_CHAT_API_BASE_URL?.trim() ||
+  resolveApiBase(import.meta.env.VITE_API_BASE_URL, import.meta.env.MODE),
+);
 const apiBase = resolveChatBase(
   import.meta.env.VITE_CHAT_API_BASE_URL,
   import.meta.env.VITE_API_BASE_URL,
@@ -209,7 +214,7 @@ export const chatApi = {
         throw error;
       return {
         available: false,
-        reason: configuredBase
+        reason: hasChatBackend
           ? "The chat service is unavailable."
           : "Chat is unavailable for this fictional preview case.",
       };

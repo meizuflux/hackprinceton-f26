@@ -85,7 +85,7 @@ def test_deserialization_uses_an_explicit_allowlist(tmp_path):
         warnings.simplefilter("always")
         served = ReplayCache(path, "replay").lookup("q", "model")
     assert served[0].message.content == "a"
-    assert not [w for w in caught if "allowed_objects" in str(w.message)]
+    assert not caught
 
     # The committed Kestrel and chat recordings deserialize under the same list.
     entries = 0
@@ -95,4 +95,3 @@ def test_deserialization_uses_an_explicit_allowlist(tmp_path):
                 loads(row["generations"], allowed_objects=REPLAY_CLASSES)
                 entries += 1
     assert entries >= 60, "the analysis and chat recordings should be exercised"
-
