@@ -3,7 +3,7 @@ import type { CaseData } from "../api/types";
 import { UPLOADS_ENABLED } from "../config";
 import type { SessionProject } from "../onboarding/Onboarding";
 import { ReplayedCase } from "../replay/ReplayedCase";
-import { casePath, type AppRoute } from "../routing";
+import { casePath, type AppRoute, type NavigateOptions } from "../routing";
 import { Board } from "./Board";
 import { CaseWorkspace } from "./CaseWorkspace";
 import { ErrorBoundary, ErrorFallback } from "./ErrorBoundary";
@@ -26,7 +26,7 @@ export function WorkspaceRoute({
   onFocusSelection,
 }: {
   route: Extract<AppRoute, { kind: "case" | "not-found" }>;
-  navigate: (path: string) => void;
+  navigate: (path: string, options?: NavigateOptions) => void;
   data: CaseData | undefined;
   opening: boolean;
   notReady: boolean;
@@ -114,6 +114,7 @@ export function WorkspaceRoute({
                   view={route.view ?? "board"}
                   sourceId={route.sourceId}
                   insightsTab={route.insightsTab}
+                  findingReturn={route.findingReturn}
                   navigate={navigate}
                   onFocusOnBoard={(selection) => {
                     onFocusSelection(selection);
@@ -135,8 +136,13 @@ export function WorkspaceRoute({
                     onAskQuestion={() =>
                       navigate(casePath(route.caseId, "chat"))
                     }
-                    onOpenSource={(sourceId) =>
-                      navigate(casePath(route.caseId, "evidence", sourceId))
+                    onOpenSource={(sourceId, fromFinding) =>
+                      navigate(
+                        casePath(route.caseId, "evidence", sourceId),
+                        fromFinding
+                          ? { findingReturn: fromFinding }
+                          : undefined,
+                      )
                     }
                   />
                 </CaseWorkspace>

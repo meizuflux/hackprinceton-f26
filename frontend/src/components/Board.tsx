@@ -47,6 +47,11 @@ import {
   planFocus,
   storyThreads,
 } from "./board-story";
+import {
+  sameFindingSelection,
+  toFindingSelection,
+  type FindingSelection,
+} from "../finding-return";
 import type { Selection } from "./Inspector";
 import { relationshipKind } from "./relationships";
 import {
@@ -140,7 +145,8 @@ interface BoardCanvasProps {
   /** A replay is revealing the board: animate arrivals and gently refit. */
   growing?: boolean;
   projectName?: string;
-  onOpenSource: (sourceId: string) => void;
+  /** Opens raw evidence, carrying the finding being inspected when there is one. */
+  onOpenSource: (sourceId: string, fromFinding?: FindingSelection) => void;
   active: boolean;
   focusSelection?: Selection | null;
   onClearFocusSelection?: () => void;
@@ -408,10 +414,17 @@ function BoardCanvas({
 
   useEffect(() => {
     if (focusSelection && active) {
-      inspect(focusSelection.kind, focusSelection.id, focusSelection.sourceId);
+      // An explicit return may already show the same inspector: keep its scroll
+      // and expanded source instead of reopening it.
+      if (!sameFindingSelection(selection, focusSelection))
+        inspect(
+          focusSelection.kind,
+          focusSelection.id,
+          focusSelection.sourceId,
+        );
       onClearFocusSelection?.();
     }
-  }, [focusSelection, active, inspect, onClearFocusSelection]);
+  }, [focusSelection, active, selection, inspect, onClearFocusSelection]);
   // Fixture positions are hand-placed; backend positions are column placeholders.
   const layout = useMemo(
     () =>
@@ -1175,7 +1188,9 @@ function BoardCanvas({
           onInspect={inspect}
           onSelect={setSelection}
           onCloseInspector={closeInspector}
-          onOpenSource={onOpenSource}
+          onOpenSource={(sourceId) =>
+            onOpenSource(sourceId, toFindingSelection(selection))
+          }
           onFocusOnBoard={(sel) => {
             const targetNodes = getNodesForSelection(sel, data);
             if (targetNodes.size > 0)

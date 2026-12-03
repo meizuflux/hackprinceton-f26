@@ -11,7 +11,13 @@ import {
   ScanText,
 } from "lucide-react";
 import type { CaseData } from "../api/types";
-import { casePath, type InsightsTab, type WorkspaceView } from "../routing";
+import { caseHasFinding, type FindingSelection } from "../finding-return";
+import {
+  casePath,
+  type InsightsTab,
+  type NavigateOptions,
+  type WorkspaceView,
+} from "../routing";
 import { isMock } from "../api/client";
 import { formatCaseSubtitle } from "./presentation";
 import { EvidenceBrowser } from "./EvidenceBrowser";
@@ -58,6 +64,7 @@ export function CaseWorkspace({
   view,
   sourceId,
   insightsTab,
+  findingReturn,
   navigate,
   onFocusOnBoard,
   children,
@@ -67,7 +74,9 @@ export function CaseWorkspace({
   view: WorkspaceView;
   sourceId?: string;
   insightsTab?: InsightsTab;
-  navigate: (path: string) => void;
+  /** The board finding this evidence visit came from, when the history entry has one. */
+  findingReturn?: FindingSelection;
+  navigate: (path: string, options?: NavigateOptions) => void;
   onFocusOnBoard?: (selection: Selection) => void;
   children: ReactNode;
 }) {
@@ -178,8 +187,27 @@ export function CaseWorkspace({
       () => opener.current?.isConnected && opener.current.focus(),
     );
   };
+  // The case is authoritative: a marker for an item that no longer exists is ignored.
+  const validFindingReturn =
+    findingReturn && caseHasFinding(data, findingReturn)
+      ? findingReturn
+      : undefined;
   const openSource = (id: string) =>
-    navigate(casePath(data.id, "evidence", id));
+    navigate(
+      casePath(data.id, "evidence", id),
+      validFindingReturn ? { findingReturn: validFindingReturn } : undefined,
+    );
+  const backToFinding = validFindingReturn
+    ? () => {
+        // Ask the board for the finding saved in this history entry, not whatever
+        // inspector happens to be mounted: Back/Forward can leave another one open.
+        if (onFocusOnBoard) {
+          onFocusOnBoard(validFindingReturn);
+          return;
+        }
+        navigate(casePath(data.id));
+      }
+    : undefined;
   return (
     <div className="case-workspace" ref={workspaceRef}>
       <aside
@@ -307,6 +335,7 @@ export function CaseWorkspace({
               sourceId={sourceId}
               onOpen={openSource}
               onInspectSource={(id) => inspect({ kind: "source", id })}
+              onBackToFinding={backToFinding}
             />
           )}
         </section>
