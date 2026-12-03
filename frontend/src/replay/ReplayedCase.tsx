@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { isMock } from "../api/client";
 import type { CaseData } from "../api/types";
+import { FailedRun } from "./FailedRun";
 import { ReplayHud } from "./ReplayHud";
 import { emptyCase, revealCase } from "./reveal";
 import { useReplay } from "./useReplay";
@@ -22,12 +23,19 @@ export function ReplayedCase({
   data,
   title,
   fallback,
+  onProjects,
+  onRetry,
+  onNewProject,
   children,
 }: {
   caseId: string;
   data: CaseData | undefined;
   title: string;
   fallback: ReactNode;
+  /** Recovery actions for a terminal failed run. */
+  onProjects?: () => void;
+  onRetry?: () => void;
+  onNewProject?: () => void;
   children: (shown: CaseData, context: ReplayContext) => ReactNode;
 }) {
   const replay = useReplay(caseId, !isMock);
@@ -39,6 +47,15 @@ export function ReplayedCase({
     () => (replay.filtering ? revealCase(base, replay.progress) : base),
     [base, replay.filtering, replay.progress],
   );
+  if (replay.failed && !data)
+    return (
+      <FailedRun
+        message={replay.failureMessage}
+        onProjects={onProjects}
+        onRetry={onRetry}
+        onNewProject={onNewProject}
+      />
+    );
   if (!data && replay.mode === "none") return <>{fallback}</>;
   return (
     <>

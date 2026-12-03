@@ -18,6 +18,11 @@ import {
 
 const POLL_MS = 700;
 
+/** A failed or ready trace is terminal; only a processing run is polled again. */
+export function traceStillRunning(status: TracePage["status"]): boolean {
+  return status === "processing";
+}
+
 export type ReplayMode = "none" | "replay" | "live";
 
 export interface ReplayState {
@@ -41,6 +46,10 @@ export interface ReplayState {
   speed: number;
   /** The run (and, for live, the job) is over and the clock reached its end. */
   finished: boolean;
+  /** The server reports a terminal failed run: no board will arrive. */
+  failed: boolean;
+  /** The server's failure detail, when the trace endpoint provides one. */
+  failureMessage: string | null;
   /** Increments when the run completes while being watched. */
   completedWatching: boolean;
   /** The stretch being played runs slower (a short phase) or faster (a model wait) than the chosen speed. */
@@ -60,6 +69,7 @@ export function useReplay(caseId: string, enabled = true): ReplayState {
   const [meta, setMeta] = useState<{
     timing: TracePage["timing"];
     status: TracePage["status"];
+    message?: string;
   } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [unavailable, setUnavailable] = useState(!enabled);
@@ -95,11 +105,23 @@ export function useReplay(caseId: string, enabled = true): ReplayState {
         nextRef.current = page.next;
         heldRef.current = mergeEvents(heldRef.current, page.events);
         setEvents(heldRef.current);
-        setMeta({ timing: page.timing, status: page.status });
+        setMeta({
+          timing: page.timing,
+          status: page.status,
+          message:
+            typeof page.message === "string" && page.message.trim()
+              ? page.message
+              : undefined,
+        });
         setUnavailable(false);
         if (firstPage) {
           firstPage = false;
-          if (page.status === "processing" || wantsReplay) {
+          if (page.status === "failed") {
+            // A terminal failure has no board to grow: show the result, not a clock.
+            setAutoplay(false);
+            setPlaying(false);
+            setPosition(Infinity);
+          } else if (page.status === "processing" || wantsReplay) {
             setAutoplay(true);
             setPlaying(true);
           } else {
@@ -109,7 +131,7 @@ export function useReplay(caseId: string, enabled = true): ReplayState {
           clearReplayRequest(caseId);
         }
         setLoaded(true);
-        if (page.status === "processing") timer = setTimeout(poll, POLL_MS);
+        if (traceStillRunning(page.status)) timer = setTimeout(poll, POLL_MS);
       } catch (error) {
         if (cancelled) return;
         failures += 1;
@@ -131,6 +153,7 @@ export function useReplay(caseId: string, enabled = true): ReplayState {
 
   const live = meta?.timing === "live" && meta.status === "processing";
   const processing = meta?.status === "processing";
+  const failed = meta?.status === "failed";
   const lastEventMs = events.at(-1)?.tMs ?? 0;
   const endMs = useMemo(() => runEndMs(events), [events]);
   const capMs = processing ? lastEventMs : endMs;
@@ -209,6 +232,8 @@ export function useReplay(caseId: string, enabled = true): ReplayState {
     playing: playing || live,
     speed,
     finished: reachedEnd,
+    failed,
+    failureMessage: meta?.message ?? null,
     completedWatching: watched,
     pace: playing && !live ? paceAtWall(schedule, at) : undefined,
     setSpeed: (next: number) => {

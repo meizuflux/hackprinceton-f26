@@ -2022,6 +2022,13 @@ export default function App() {
                     projects.find((project) => project.caseId === route.caseId)
                       ?.name ?? route.caseId
                   }
+                  onProjects={() => navigate("/projects")}
+                  onRetry={() => void caseQuery.refetch()}
+                  onNewProject={
+                    UPLOADS_ENABLED
+                      ? () => navigate("/projects/new")
+                      : undefined
+                  }
                   fallback={
                     <div className="center-state">
                       <h2>This case is still being analysed</h2>
