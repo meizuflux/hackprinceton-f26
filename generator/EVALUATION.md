@@ -1,10 +1,10 @@
 # Generator and case-document evaluation
 
-Baseline reviewed November 14, 2026, on `generator-refinement` at `8b5107d`, before any generator refinement.
+**Historical baseline.** Reviewed November 14, 2026, on `generator-refinement` at `8b5107d`, before any generator refinement. The findings below describe the generator and committed case as they were then; some have since been fixed. Re-run `make data-verify` for the current reproducibility check.
 
-The pins this baseline calls `generator/requirements.txt` now live in the PEP 723 block of `generator/generate.py`. The findings below still describe the committed case.
+The pins this baseline calls `generator/requirements.txt` now live in the PEP 723 block of `generator/generate.py`. PyPI package pins are the only pins; the ffmpeg binary and host OS are recorded in `cases/kestrel/BUILD_INFO.json`.
 
-Method: read every module under `generator/`, then checked the committed Kestrel documents against the logs, allele table, manifest, calendar, and ZIP they describe. A second pass read every shipped `.txt` and `.eml` and spot-checked the rows those sentences depend on. Answer-key tags were used only to separate intentional contradictions from generator bugs. The answer key was not written into the tree. `make data-verify` was not run: this machine does not have the pinned Pillow/numpy stack. The ZIP platform split below was reproduced with the stdlib.
+Method: read every module under `generator/`, then checked the committed Kestrel documents against the logs, allele table, manifest, calendar, and ZIP they describe. A second pass read every shipped `.txt` and `.eml` and spot-checked the rows those sentences depend on. Answer-key tags were used only to separate intentional contradictions from generator bugs. The answer key was not written into the tree. `make data-verify` was not run for this baseline: the machine did not have the pinned Pillow/numpy stack. It passes on the current macOS toolchain (`VERIFY OK: 59 files match a fresh build byte for byte.`). The ZIP platform split below was reproduced with the stdlib.
 
 This is a baseline, not a post-change score. Intentional lies (the Saturday alibis, the "alone" claim, Ortega's "around 11:30", the staff pointing at Raman and Bellini) are not defects.
 
@@ -25,7 +25,7 @@ This is a baseline, not a post-change score. Intentional lies (the Saturday alib
 ## What works
 
 - The case is solvable from the upload and does not ship an answer key. `kestrel_case_upload.zip` has 57 members, all under `kestrel_case/`, and none are truth files or `README.md`. No shipped prose, filename, or manifest title names a culprit or labels a red herring.
-- `cases/kestrel/README.md` is generated from the catalog. The committed tree matches it: 56 evidence files and the modality counts in the README. `BUILD_INFO.json` lists every generated file except itself. Python package pins match `generator/requirements.txt`.
+- `cases/kestrel/README.md` is generated from the catalog. The committed tree matches it: 56 evidence files and the modality counts in the README. `BUILD_INFO.json` lists every generated file except itself. Python package pins match the PEP 723 block of `generator/generate.py`.
 - The theft window agrees across the incident report, Brandt, the Ellis/Brandt emails, the cabinet audit, RFID, the inventory alert, the 22:55 workstation mail, Elaine Halvorsen, and the guard tour. Lab 2A reader drift is `+00:02:47` (167 seconds) in `doors_readers.csv`, and the badge writer applies that skew.
 - Extraction notes match the phone file: thread T01 has 48 records, all deleted at `2026-10-20T14:58:20Z`, and exactly three bodies are `[message body unrecoverable]`. All five `.eml` files parse.
 - On the committed seed, the allele table supports the lab report's binary claims for Q1, Q3, and Q4. K1, K3, and UF-1 are fully contained in Q1; K2 is not (TH01 7 is absent). Q4 matches no known reference. Q3 matches K1. K1 is excluded from Q2. There are no peak heights, so "major contributor" is not recomputable from the table; the report is the authority for that adjective.
@@ -35,7 +35,7 @@ This is a baseline, not a post-change score. Intentional lies (the Saturday alib
 
 ### 1. Binary output is not portable, and verify will not say why
 
-`cases/kestrel/BUILD_INFO.json` records Python 3.13.3 and ffmpeg `9.0.2-essentials_build-www.gyan.dev` (a Windows build). `generator/requirements.txt` pins the Python packages, not the ffmpeg binary and not the host OS.
+`cases/kestrel/BUILD_INFO.json` records Python 3.13.3 and ffmpeg `9.0.2-essentials_build-www.gyan.dev` (a Windows build). `generator/generate.py`'s PEP 723 block pins the Python packages, not the ffmpeg binary and not the host OS.
 
 The ZIP writer sets a fixed timestamp and Unix mode, but not `ZipInfo.create_system`:
 
@@ -52,7 +52,7 @@ def write_zip(out: Out):
 
 The committed archive has `create_system = 0` on all 57 members. The same `ZipInfo` written by Python 3.15 on this Mac comes back as `create_system = 3`. That alone changes the ZIP hash. JPEG and MP4 bytes can diverge further because Pillow and the bundled ffmpeg differ by platform. `verify()` then reports `hash differs` with no version check against `BUILD_INFO.json`.
 
-The generator README and the `BUILD_INFO` note overclaim: text is byte-stable; JPEG, MP4, and ZIP are not stable across machines that merely share the pinned requirement file.
+The generator README overclaims (the `BUILD_INFO` note was corrected in December 2026): text is byte-stable; JPEG, MP4, and ZIP are not stable across machines that merely share the pinned package versions.
 
 ### 2. Visitor `photo_ref` points at files that were never generated
 

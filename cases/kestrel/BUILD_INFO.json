@@ -2,7 +2,7 @@
   "generator_version": "1.0.0",
   "seed": "kestrel-v1",
   "case_id": "SBRPD-26-104417",
-  "python": "3.15.2",
+  "python": "3.14.7",
   "libraries": {
     "numpy": "2.5.4",
     "Pillow": "13.0.0",
@@ -10,7 +10,7 @@
     "imageio-ffmpeg": "0.8.1",
     "ffmpeg": "9.0"
   },
-  "note": "Text, CSV and JSON outputs are byte-stable across platforms. JPEG, MP4 and ZIP bytes are stable for the pinned library versions in generator/requirements.txt.",
+  "note": "Text, CSV and JSON outputs are byte-stable across platforms. JPEG, MP4 and ZIP bytes reproduce with the pinned libraries in the PEP 723 block of generator/generate.py and the ffmpeg build recorded above; other hosts and toolchains may differ.",
   "files": {
     "README.md": "7083c7889406e32472f17c8fe5bc0a4cdeda40f613b1285c6502bed02f01e2a8",
     "evidence/00_intake/custody_log.csv": "d326a7b3662718e8ecd5e9954c17d90835fcebfd47bf693ceb9ce7f503c61751",
