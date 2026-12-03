@@ -84,15 +84,16 @@ def _short_args(args, limit: int = 120):
     return args
 
 
-def model_step(resp, elapsed_ms: float, cached: bool) -> dict:
-    """One model call as a step. `cached`: the response came from the replay cache (no model call was made)."""
+def model_step(resp, elapsed_ms: float, cached: bool, model: str | None = None) -> dict:
+    """One model call as a step. `cached`: the response came from the replay cache (no model call was made). `model`
+    selects the price row (backend/LLM_COSTS.md); without one the default model's prices are used."""
     recorded = (getattr(resp, "response_metadata", None) or {}).get("latency_ms")
     if not cached:
-        stats = call_stats(resp, elapsed_ms, "live")
+        stats = call_stats(resp, elapsed_ms, "live", model=model)
     elif isinstance(recorded, (int, float)) and recorded > 0:
-        stats = call_stats(resp, recorded)
+        stats = call_stats(resp, recorded, model=model)
     else:
-        stats = call_stats(resp)
+        stats = call_stats(resp, model=model)
     return {"type": "model_call", **stats}
 
 
@@ -164,11 +165,13 @@ class CaseChat:
     """Chat over the latest analysis of one case. Load once per analysis version; `answer` is thread-safe apart from
     the model, which LangChain calls synchronously."""
 
-    def __init__(self, ingest_dir: Path, analysis_dir: Path, board: dict | None = None):
+    def __init__(self, ingest_dir: Path, analysis_dir: Path, board: dict | None = None, model: str | None = None):
+        from . import models
         self.analysis = json.loads((Path(analysis_dir) / "analysis.json").read_text(encoding="utf-8"))
         board = board or json.loads((Path(analysis_dir) / "board.json").read_text(encoding="utf-8"))
         self.source_ids = {s["id"] for s in board.get("sources", [])}
         self.suggestions = suggested_questions(self.analysis)
+        self.model = model or models.resolve("chat").label  # price row for chat steps (backend/LLM_COSTS.md)
         self._ingest_dir = Path(ingest_dir)
         self._case: Case | None = None
 
@@ -264,7 +267,7 @@ class CaseChat:
             t0 = time.perf_counter()
             resp = model.invoke(messages)
             cached = misses is not None and cache.misses == misses
-            steps.append(model_step(resp, (time.perf_counter() - t0) * 1000, cached))
+            steps.append(model_step(resp, (time.perf_counter() - t0) * 1000, cached, self.model))
             model_calls += 1
             messages.append(resp)
             tool_calls = getattr(resp, "tool_calls", None) or []
