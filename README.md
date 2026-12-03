@@ -30,6 +30,13 @@
 > [!NOTE]
 > MapleTrace is a HackPrinceton Fall 2026 prototype. All case data is fictional. The live site is a public, read-only replay of the Kestrel case: there are no accounts or sign-in, and uploads, billed model requests, investigator overrides and the API docs are off. The demo, its recorded answers and the case evidence stay readable; see [the deployment notes](scripts/README.md).
 
+
+<img src=".github/assets/landing-hero.png" alt="The MapleTrace landing page: Evidence, connected. Reasoning, defensible, with the Explore the demo case button and an example contradiction between a statement and a badge record." width="100%">
+
+<img src=".github/assets/evidence-board-key-finding.png" alt="The Kestrel evidence board in story view with the Analysis dock open on the Key finding: an interview statement — At home, a quiet night — checked against 33 cited records, with supporting evidence and possible reasons." width="100%">
+
+<img src=".github/assets/raw-evidence-cited-row.png" alt="Raw evidence showing badge_bldg_e.csv with its SHA-256 manifest check, the citation EV-070 event_id=BDG-000614 resolving to row 615, and that row highlighted in the table." width="100%">
+
 ## What it is
 
 Investigations drown in heterogeneous evidence: badge logs, phone exports, location history, CCTV, photos, emails, interview transcripts and lab reports, each with its own format, clock and time zone. MapleTrace ingests the whole bundle without altering it, normalizes every record to UTC with explicit uncertainty, and builds an evidence board of people, devices, events, places and statements.
