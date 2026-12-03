@@ -357,6 +357,37 @@
   color: var(--muted);
 }
 
+.project-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 22px;
+  padding: 14px 16px;
+  border: 1px solid #8a4a3a;
+  border-radius: var(--radius, 6px);
+  background: #3e2722;
+  color: #f0c9bc;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.project-status strong {
+  color: #f7ddd5;
+  font-weight: 550;
+}
+
+.project-status p {
+  margin-top: 3px;
+}
+
+.project-status .button {
+  flex: none;
+  min-height: 38px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
 @media (max-width: 800px) {
   .landing-hero {
     min-height: auto;
