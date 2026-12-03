@@ -199,6 +199,17 @@ input::placeholder {
   font-size: 22px;
   font-weight: 500;
 }
+.center-state p {
+  max-width: 52ch;
+  margin: 0;
+  text-align: center;
+}
+.center-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+}
 .error-message {
   color: #f1b2a1;
   font-size: 13px;

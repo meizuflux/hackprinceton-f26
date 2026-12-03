@@ -113,6 +113,7 @@ import { casePath, useRouter } from "./routing";
 import { WorkspaceNavigation } from "./components/WorkspaceNavigation";
 import { CaseTitle, CaseWorkspace } from "./components/CaseWorkspace";
 import { AskWidget } from "./components/AskWidget";
+import { ErrorBoundary, ErrorFallback } from "./components/ErrorBoundary";
 import { AnalysisEntries } from "./components/AnalysisEntries";
 import { HeadlinePanel } from "./components/HeadlinePanel";
 import { resolveHeadline } from "./components/headline";
@@ -2004,76 +2005,89 @@ export default function App() {
                 </button>
               </div>
             ) : route.kind === "case" ? (
-              <ReplayedCase
-                caseId={route.caseId}
-                data={caseQuery.data}
-                title={
-                  projects.find((project) => project.caseId === route.caseId)
-                    ?.name ?? route.caseId
-                }
-                fallback={
-                  <div className="center-state">
-                    <h2>This case is still being analysed</h2>
-                    <button
-                      className="button button-primary"
-                      onClick={() => caseQuery.refetch()}
-                    >
-                      Check again
-                    </button>
-                  </div>
-                }
+              <ErrorBoundary
+                key={route.caseId}
+                fallback={(retry) => (
+                  <ErrorFallback
+                    title="This case could not be displayed"
+                    detail="The case data arrived, but the workspace failed to render. Your evidence is unchanged."
+                    onRetry={retry}
+                  />
+                )}
               >
-                {(shown, context) => (
-                  <CaseWorkspace
-                    key={route.caseId}
-                    data={shown}
-                    view={
-                      route.kind === "case" ? (route.view ?? "board") : "board"
-                    }
-                    sourceId={
-                      route.kind === "case" ? route.sourceId : undefined
-                    }
-                    insightsTab={
-                      route.kind === "case" ? route.insightsTab : undefined
-                    }
-                    navigate={navigate}
-                    onFocusOnBoard={(sel) => {
-                      setFocusSelection(sel);
-                      if (route.kind !== "case" || route.view) {
-                        navigate(casePath(route.caseId));
-                      }
-                    }}
-                    projectName={
-                      projects.find(
-                        (project) => project.caseId === route.caseId,
-                      )?.name
-                    }
-                  >
-                    <Board
-                      // The story is laid out from complete data, so the board starts afresh when a replay ends.
-                      key={context.growing ? "replay-growing" : "settled"}
-                      layoutData={context.layoutData}
-                      growing={context.growing}
-                      hud={context.hud}
+                <ReplayedCase
+                  caseId={route.caseId}
+                  data={caseQuery.data}
+                  title={
+                    projects.find((project) => project.caseId === route.caseId)
+                      ?.name ?? route.caseId
+                  }
+                  fallback={
+                    <div className="center-state">
+                      <h2>This case is still being analysed</h2>
+                      <button
+                        className="button button-primary"
+                        onClick={() => caseQuery.refetch()}
+                      >
+                        Check again
+                      </button>
+                    </div>
+                  }
+                >
+                  {(shown, context) => (
+                    <CaseWorkspace
+                      key={route.caseId}
                       data={shown}
-                      active={route.kind === "case" && !route.view}
-                      focusSelection={focusSelection}
-                      onClearFocusSelection={() => setFocusSelection(null)}
+                      view={
+                        route.kind === "case"
+                          ? (route.view ?? "board")
+                          : "board"
+                      }
+                      sourceId={
+                        route.kind === "case" ? route.sourceId : undefined
+                      }
+                      insightsTab={
+                        route.kind === "case" ? route.insightsTab : undefined
+                      }
+                      navigate={navigate}
+                      onFocusOnBoard={(sel) => {
+                        setFocusSelection(sel);
+                        if (route.kind !== "case" || route.view) {
+                          navigate(casePath(route.caseId));
+                        }
+                      }}
                       projectName={
                         projects.find(
                           (project) => project.caseId === route.caseId,
                         )?.name
                       }
-                      onAskQuestion={() =>
-                        navigate(casePath(route.caseId, "chat"))
-                      }
-                      onOpenSource={(sourceId) =>
-                        navigate(casePath(route.caseId, "evidence", sourceId))
-                      }
-                    />
-                  </CaseWorkspace>
-                )}
-              </ReplayedCase>
+                    >
+                      <Board
+                        // The story is laid out from complete data, so the board starts afresh when a replay ends.
+                        key={context.growing ? "replay-growing" : "settled"}
+                        layoutData={context.layoutData}
+                        growing={context.growing}
+                        hud={context.hud}
+                        data={shown}
+                        active={route.kind === "case" && !route.view}
+                        focusSelection={focusSelection}
+                        onClearFocusSelection={() => setFocusSelection(null)}
+                        projectName={
+                          projects.find(
+                            (project) => project.caseId === route.caseId,
+                          )?.name
+                        }
+                        onAskQuestion={() =>
+                          navigate(casePath(route.caseId, "chat"))
+                        }
+                        onOpenSource={(sourceId) =>
+                          navigate(casePath(route.caseId, "evidence", sourceId))
+                        }
+                      />
+                    </CaseWorkspace>
+                  )}
+                </ReplayedCase>
+              </ErrorBoundary>
             ) : null}
           </main>
         </div>
