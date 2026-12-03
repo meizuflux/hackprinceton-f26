@@ -79,23 +79,21 @@ export class ChatRequestError extends Error {
 }
 
 /**
- * The chat backend lives under `/api` (see frontend/README.md). Accept either an
- * origin such as `http://127.0.0.1:8000` or a prefix already ending in `/api`,
- * and never compose a second `/api` into the request path.
+ * Chat paths are relative to a base. Same-origin deployments use `/api` (Vite
+ * and Caddy forward it to the backend). When `VITE_CHAT_API_BASE_URL` is set,
+ * use it verbatim: a bare backend origin such as `http://127.0.0.1:8000`
+ * reaches `/chat/status` directly, and a proxied prefix must include `/api`
+ * itself. Only a trailing slash is removed, so `/api` is never doubled.
  */
 export function resolveChatBase(
   configuredChat: string | undefined,
   configuredApi: string | undefined,
   mode: string,
 ): string {
-  const withApi = (value: string) => {
-    const base = value.trim().replace(/\/+$/, "");
-    return base.endsWith("/api") ? base : `${base}/api`;
-  };
   const configured = configuredChat?.trim();
-  if (configured) return withApi(configured);
+  if (configured) return configured.replace(/\/+$/, "");
   const shared = resolveApiBase(configuredApi, mode);
-  return shared ? withApi(shared) : "/api";
+  return shared ? shared.replace(/\/+$/, "") : "/api";
 }
 
 const configuredBase = import.meta.env.VITE_CHAT_API_BASE_URL?.trim();
