@@ -186,7 +186,7 @@ make backend-install     # uv sync: backend/.venv from backend/uv.lock
 make dev                 # API on 127.0.0.1:8000 and Vite on 127.0.0.1:5173
 ```
 
-Open [localhost:5173](http://localhost:5173) and press **Explore demo case**. It opens the prepared Kestrel case instantly from a committed snapshot (`POST /demo`), including its recorded LLM results, with no API key. **Upload case ZIP** runs real analysis on a new archive; uploading `cases/kestrel/kestrel_case_upload.zip` replays the recorded LLM responses. `make backend-seed-kestrel` uploads Kestrel from the command line. Set `ANTHROPIC_API_KEY` only for new LLM analyses and free-typed chat questions.
+Open [localhost:5173](http://localhost:5173) and press **Explore demo case**. It opens the prepared Kestrel case instantly from a committed snapshot (`POST /demo`), including its recorded LLM results, with no API key. ZIP uploads are switched off in the UI for the demo (`UPLOADS_ENABLED` in `frontend/src/config.ts`); to ingest Kestrel from the command line, run `make backend-seed-kestrel`, which replays the recorded LLM responses. Set `ANTHROPIC_API_KEY` only for new LLM analyses and free-typed chat questions.
 
 `make help` lists every target. The main checks:
 
@@ -221,7 +221,7 @@ Open [localhost:5173](http://localhost:5173). `compose.yaml` runs two services:
 - **`backend`:** FastAPI on port 8000 inside the Compose network only, built from the repository root with `backend/Dockerfile` and run as a non-root user. The root `.dockerignore` is an allowlist (backend code, `backend/demo/`, `backend/llm_cache/` and the Kestrel upload ZIP).
 - **`frontend`:** the production build with `VITE_API_BASE_URL=/api`, served by Caddy on `127.0.0.1:5173`. Caddy proxies `/api/` to the backend, stripping the prefix as Vite does, accepts requests up to 100 MiB and allows 600 seconds for backend response headers. It starts once the backend is healthy.
 
-The demo button and the Kestrel upload work without a key. Case data lives in the `mapletrace-data` volume at `/data`; it survives `make docker-down` and is removed by `docker compose down -v`.
+The demo button works without a key. Case data lives in the `mapletrace-data` volume at `/data`; it survives `make docker-down` and is removed by `docker compose down -v`.
 
 Compose reads `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` (optional) and the per-role model settings (`MAPLETRACE_INVESTIGATOR_MODEL`, default `anthropic:claude-sonnet-5-5`, plus `MAPLETRACE_CHAT_MODEL`, `MAPLETRACE_VISION_MODEL` and `MAPLETRACE_LABELS_MODEL`; see `backend/README.md`, "Choosing models") from your shell or a git-ignored root `.env`; never commit keys. `MAPLETRACE_DATA`, `MAPLETRACE_MAX_UPLOAD_MB=100` and `MAPLETRACE_CORS` are set in `compose.yaml`. If you raise the upload limit, also raise `max_size` in `frontend/Caddyfile`.
 

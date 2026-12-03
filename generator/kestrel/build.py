@@ -159,8 +159,9 @@ def build(root: str, seed: str = common.DEFAULT_SEED, truth_dir: str | None = No
             "libraries": {"numpy": numpy.__version__, "Pillow": PIL.__version__, "piexif": piexif.VERSION,
                           "imageio-ffmpeg": imageio_ffmpeg.__version__,
                           "ffmpeg": imageio_ffmpeg.get_ffmpeg_version()},
-            "note": "Text, CSV and JSON outputs are byte-stable across platforms. JPEG, MP4 and ZIP bytes are stable "
-                    "for the pinned library versions in the PEP 723 block of generator/generate.py.",
+            "note": "Text, CSV and JSON outputs are byte-stable across platforms. JPEG, MP4 and ZIP bytes reproduce "
+                    "with the pinned libraries in the PEP 723 block of generator/generate.py and the ffmpeg build "
+                    "recorded above; other hosts and toolchains may differ.",
             "files": files}
     out.json("BUILD_INFO.json", info)
     return info
