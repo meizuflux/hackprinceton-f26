@@ -34,6 +34,15 @@
   font-size: 16px;
   font-weight: 550;
 }
+.raw-back-to-finding {
+  min-height: 30px;
+  padding: 4px 8px 4px 4px;
+  color: var(--brand-text);
+  font-size: 12px;
+}
+.raw-back-to-finding:hover {
+  color: var(--text);
+}
 .raw-evidence-summary,
 .records-summary {
   margin-left: auto;

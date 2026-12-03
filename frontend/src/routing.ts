@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import {
+  findingReturnState,
+  readFindingReturn,
+  type FindingSelection,
+} from "./finding-return";
 
 export type WorkspaceView =
   "board" | "files" | "insights" | "evidence" | "chat" | "audit";
@@ -17,6 +22,8 @@ export type AppRoute =
       view?: WorkspaceView;
       sourceId?: string;
       insightsTab?: InsightsTab;
+      /** Present when this evidence entry was opened from a board finding. */
+      findingReturn?: FindingSelection;
     }
   | { kind: "not-found" };
 
@@ -106,18 +113,38 @@ export function insightsPath(caseId: string, tab: InsightsTab): string {
 
 export interface NavigateOptions {
   replace?: boolean;
+  /** Marks this evidence visit as opened from a board finding. */
+  findingReturn?: FindingSelection;
+}
+
+/**
+ * Adds a finding marker only to an evidence route whose history entry carries one for
+ * this case. Other routes and direct raw URLs never gain a return affordance.
+ */
+export function routeWithFindingReturn(
+  route: AppRoute,
+  state: unknown,
+): AppRoute {
+  if (route.kind !== "case" || route.view !== "evidence" || !route.sourceId)
+    return route;
+  const findingReturn = readFindingReturn(state, route.caseId);
+  return findingReturn ? { ...route, findingReturn } : route;
+}
+
+function routeFromLocation(): AppRoute {
+  if (typeof window === "undefined") return { kind: "welcome" };
+  return routeWithFindingReturn(
+    parseRoute(window.location.pathname),
+    window.history.state,
+  );
 }
 
 /** Minimal browser-history router; URLs remain the source of truth for back/forward and reloads. */
 export function useRouter() {
-  const [route, setRoute] = useState<AppRoute>(() =>
-    typeof window === "undefined"
-      ? { kind: "welcome" }
-      : parseRoute(window.location.pathname),
-  );
+  const [route, setRoute] = useState<AppRoute>(routeFromLocation);
 
   useEffect(() => {
-    const syncRoute = () => setRoute(parseRoute(window.location.pathname));
+    const syncRoute = () => setRoute(routeFromLocation());
     window.addEventListener("popstate", syncRoute);
     return () => window.removeEventListener("popstate", syncRoute);
   }, []);
@@ -127,9 +154,20 @@ export function useRouter() {
       const next = parseRoute(path);
       if (next.kind === "not-found")
         throw new Error(`Unsupported application route: ${path}`);
-      if (options.replace) window.history.replaceState(null, "", path);
-      else window.history.pushState(null, "", path);
-      setRoute(next);
+      const destination: AppRoute =
+        next.kind === "case" &&
+        next.view === "evidence" &&
+        next.sourceId &&
+        options.findingReturn
+          ? { ...next, findingReturn: options.findingReturn }
+          : next;
+      const state =
+        destination.kind === "case" && destination.findingReturn
+          ? findingReturnState(destination.caseId, destination.findingReturn)
+          : null;
+      if (options.replace) window.history.replaceState(state, "", path);
+      else window.history.pushState(state, "", path);
+      setRoute(destination);
     },
     [],
   );

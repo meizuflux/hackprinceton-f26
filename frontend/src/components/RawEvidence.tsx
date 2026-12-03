@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FileSearch, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  FileSearch,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import { api } from "../api/client";
 import type { CaseData, EvidenceFile } from "../api/types";
 import { EvidenceFileViewer } from "./EvidenceFileViewer";
@@ -17,12 +23,15 @@ export function RawEvidence({
   sourceId,
   onOpen,
   onInspectSource,
+  onBackToFinding,
 }: {
   data: CaseData;
   sourceId?: string;
   /** Navigates to `/evidence/:id` (a file ID, or a citation `EV-xxx:locator`). */
   onOpen: (id: string) => void;
   onInspectSource?: (sourceId: string) => void;
+  /** Returns to the board inspector this raw-evidence visit was opened from. */
+  onBackToFinding?: () => void;
 }) {
   const [search, setSearch] = useState("");
   const files = useQuery({
@@ -59,6 +68,15 @@ export function RawEvidence({
       <header className="raw-evidence-heading">
         <FileSearch size={17} aria-hidden="true" />
         <h2>Raw evidence</h2>
+        {onBackToFinding && (
+          <button
+            type="button"
+            className="text-button raw-back-to-finding"
+            onClick={onBackToFinding}
+          >
+            <ArrowLeft size={14} aria-hidden="true" /> Back to finding
+          </button>
+        )}
         {files.data && (
           <p className="raw-evidence-summary">
             {all.length} files ·{" "}
