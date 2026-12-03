@@ -24,12 +24,15 @@ Run:  uvicorn mapletrace_api.app:app --reload --port 8000      (from backend/)
     POST /cases/{caseId}/overrides       record a correction -> re-analysis job
 
 Case data lives under $MAPLETRACE_DATA (default backend/data/cases/<caseId>/). Evidence is never modified.
+Public deployments are replay-only with MAPLETRACE_ALLOW_UPLOADS=0 and MAPLETRACE_ALLOW_LIVE=0 (backend/README.md).
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import logging
 import os
 import re
 import shutil
@@ -37,17 +40,21 @@ import sqlite3
 import tarfile
 import tempfile
 import threading
+import time
 import traceback
 import uuid
 import zipfile
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mapletrace_api.chat import ChatError, ChatService
 from mapletrace_ingest.verify import verify_run
@@ -65,7 +72,92 @@ DATA = Path(os.environ.get("MAPLETRACE_DATA", Path(__file__).resolve().parents[1
 MAX_UPLOAD = int(os.environ.get("MAPLETRACE_MAX_UPLOAD_MB", "100")) * 1024 * 1024
 SECTIONS = {"graph", "gaps", "insights", "suggestions", "contradictions", "explanations", "timeline", "audit", "changes",
             "sources", "nodes", "edges", "uncertainTimes", "missingPeriods", "sourceGroups", "signals"}
+CASE_ID_RE = re.compile(r"[a-z0-9-]{1,64}")
 _lock = threading.Lock()
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+def _env_limit(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        return max(0, int(raw)) if raw else max(0, int(default))
+    except ValueError:
+        return max(0, int(default))
+
+
+# Public deployments must set MAPLETRACE_READ_ONLY=1: it rejects every analyst mutation (new uploads, added
+# evidence and investigator overrides), hides the API docs and makes chat replay-only, while leaving /demo,
+# every GET and recorded answers public. The narrower allow flags below can also close uploads or billed
+# model work on their own; scripts/compose.vultr.yaml sets all three for defense in depth.
+READ_ONLY = _env_flag("MAPLETRACE_READ_ONLY", False)
+ALLOW_LIVE = _env_flag("MAPLETRACE_ALLOW_LIVE", True)
+ALLOW_UPLOADS = _env_flag("MAPLETRACE_ALLOW_UPLOADS", True)
+# Optional bearer token for mutating endpoints. /demo stays public so the demo entry point keeps working.
+API_TOKEN = (os.environ.get("MAPLETRACE_API_TOKEN") or "").strip()
+# Caddy appends the client address to X-Forwarded-For; trust the last hop only behind a known proxy.
+TRUST_PROXY = _env_flag("MAPLETRACE_TRUST_PROXY", False)
+CHAT_LIMIT = _env_limit("MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN", 60)
+UPLOAD_LIMIT = _env_limit("MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN", 30)
+DEMO_LIMIT = _env_limit("MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN", 12)
+_log = logging.getLogger("mapletrace.api")
+
+
+class _RateLimiter:
+    """In-process sliding-window limit per client, so one deployment cannot be billed without bound.
+
+    The app runs as a single process (uvicorn, one container); limits reset on restart and are not shared
+    between replicas. 0 disables the limit, which is useful for local development and tests.
+    """
+
+    def __init__(self, per_minute: int):
+        self.per_minute = max(0, int(per_minute))
+        self._hits: dict[str, deque] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        if not self.per_minute:
+            return True
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits.setdefault(key, deque())
+            while q and now - q[0] >= 60:
+                q.popleft()
+            if len(q) >= self.per_minute:
+                return False
+            q.append(now)
+            if len(self._hits) > 4096:  # bound memory when many clients appear
+                self._hits = {k: v for k, v in self._hits.items() if v and now - v[-1] < 60}
+            return True
+
+
+CHAT_LIMITER = _RateLimiter(CHAT_LIMIT)
+UPLOAD_LIMITER = _RateLimiter(UPLOAD_LIMIT)
+DEMO_LIMITER = _RateLimiter(DEMO_LIMIT)
+
+
+def _client_key(request: Request) -> str:
+    if TRUST_PROXY:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+        if hops:
+            return hops[-1]  # the proxy appends the address it observed; earlier entries are client supplied
+    return request.client.host if request.client else "unknown"
+
+
+def _guard(request: Request, limiter: _RateLimiter, *, require_token: bool = True) -> None:
+    """Reject unauthenticated or over-limit writes before any billed or storage-heavy work starts."""
+    if require_token and API_TOKEN:
+        supplied = request.headers.get("authorization", "")
+        if not hmac.compare_digest(supplied, f"Bearer {API_TOKEN}"):
+            raise ApiError(401, "unauthorized", "a valid bearer token is required")
+    if not limiter.allow(_client_key(request)):
+        raise ApiError(429, "rate_limited", "too many requests; try again later")
 # Import-time analysis (investigator and verifier) and image descriptions; see mapletrace_reason/models.py.
 INVESTIGATOR = models.resolve("investigator")
 VISION = models.resolve("vision")
@@ -75,7 +167,11 @@ DEMO_SNAPSHOT = Path(__file__).resolve().parents[1] / "demo" / "kestrel.tar.gz"
 DEMO_ARCHIVE = REPO / "cases" / "kestrel" / "kestrel_case_upload.zip"
 DEMO_CASE_ID = "kestrel-demo"
 
-app = FastAPI(title="Mapletrace API", version="0.1.0")
+# The docs routes do not exist at all in read-only mode, so /docs, /redoc and /openapi.json fall through to
+# the ordinary unknown-route handler and leave no trace of the schema.
+app = FastAPI(title="Mapletrace API", version="0.1.0",
+              docs_url=None if READ_ONLY else "/docs", redoc_url=None if READ_ONLY else "/redoc",
+              openapi_url=None if READ_ONLY else "/openapi.json")
 app.add_middleware(CORSMiddleware, allow_methods=["*"], allow_headers=["*"],
                    allow_origins=os.environ.get("MAPLETRACE_CORS", "http://localhost:5173,http://127.0.0.1:5173").split(","))
 
@@ -88,14 +184,47 @@ class ApiError(Exception):
         self.status, self.code, self.message = status, code, message
 
 
+def _read_only_guard() -> None:
+    """Strict public-demo mode: no analyst writes. /demo and replay chat remain available by design."""
+    if READ_ONLY:
+        raise ApiError(403, "read_only", "this deployment is read-only: uploads, added evidence, investigator "
+                                         "overrides and live analysis are disabled; the demo, recorded chat and every "
+                                         "read keep working")
+
+
+def _error_body(code: str, message: str) -> dict:
+    return {"error": {"code": code, "message": message}}
+
+
 @app.exception_handler(ApiError)
 async def _api_error(_: Request, exc: ApiError):
-    return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}})
+    return JSONResponse(status_code=exc.status, content=_error_body(exc.code, exc.message))
 
 
-@app.exception_handler(HTTPException)
-async def _http_error(_: Request, exc: HTTPException):
-    return JSONResponse(status_code=exc.status_code, content={"error": {"code": "http_error", "message": str(exc.detail)}})
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(_: Request, exc: StarletteHTTPException):
+    """Framework 404s and 405s, and any HTTPException a dependency raises, use the documented envelope."""
+    code = "not_found" if exc.status_code == 404 else "method_not_allowed" if exc.status_code == 405 else "http_error"
+    message = exc.detail if isinstance(exc.detail, str) else "request failed"
+    return JSONResponse(status_code=exc.status_code, content=_error_body(code, message))
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_: Request, exc: RequestValidationError):
+    """Keep request validation actionable without echoing the input back to the client."""
+    parts = []
+    for err in exc.errors()[:5]:
+        loc = ".".join(str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path"))
+        parts.append(f"{loc}: {err.get('msg', 'invalid value')}" if loc else str(err.get("msg", "invalid value")))
+    return JSONResponse(status_code=422, content=_error_body("validation_error",
+                                                             "invalid request: " + ("; ".join(parts) or "malformed body")))
+
+
+@app.exception_handler(Exception)
+async def _unexpected_error(_: Request, exc: Exception):
+    """A generic 500: never return a traceback, filesystem path or internals to the client."""
+    _log.exception("unhandled API error", exc_info=exc)
+    return JSONResponse(status_code=500, content=_error_body("internal", "internal server error"))
 
 
 def _now() -> str:
@@ -113,7 +242,7 @@ def _jobs() -> Path:
 
 
 def _case_dir(case_id: str) -> Path:
-    if not re.fullmatch(r"[a-z0-9-]{1,64}", case_id):
+    if not CASE_ID_RE.fullmatch(case_id):
         raise ApiError(400, "bad_case_id", "invalid case id")
     d = _cases() / case_id
     if not (d / "case.json").exists():
@@ -160,9 +289,22 @@ async def _save_upload(file: UploadFile, dest: Path) -> dict:
     return {"filename": file.filename, "sha256": sha.hexdigest(), "bytes": size, "time": _now()}
 
 
-def _combined_zip(case_dir: Path, meta: dict, version: int) -> Path:
+def _allocate_version(meta: dict) -> int:
+    """Next evidence version. Caller holds `_lock`; the reservation keeps concurrent uploads distinct."""
+    used = [int(v.get("version") or 0) for v in meta.get("versions", [])]
+    used.append(int(meta.get("reserved_version") or 0))
+    version = max(used, default=0) + 1
+    meta["reserved_version"] = version
+    return version
+
+
+def _public_summary(summary: dict) -> dict:
+    """Job JSON is returned by GET /status: drop server filesystem paths before it is stored."""
+    return {k: v for k, v in summary.items() if k != "out_dir"}
+
+
+def _combined_zip(case_dir: Path, uploads: list[dict], version: int) -> Path:
     """Evidence version N = every upload so far, each under its own folder (originals stay untouched)."""
-    uploads = meta["uploads"]
     if len(uploads) == 1:
         return case_dir / "uploads" / uploads[0]["stored"]
     out = case_dir / "uploads" / f"combined_v{version}.zip"
@@ -202,7 +344,8 @@ def _llm_config(meta: dict, case_dir: Optional[Path] = None) -> Optional[dict]:
     return {**_models_cfg(), "cache_mode": mode}
 
 
-def _run_version(job_id: str, case_id: str, version: int, previous: Optional[str], reingest: bool = True) -> None:
+def _run_version(job_id: str, case_id: str, version: int, previous: Optional[str], reingest: bool = True,
+                 uploads: Optional[list[dict]] = None) -> None:
     case_dir = _cases() / case_id
     meta = _read_json(case_dir / "case.json")
     trace = None
@@ -215,7 +358,7 @@ def _run_version(job_id: str, case_id: str, version: int, previous: Optional[str
                              **({"models": {"investigator": INVESTIGATOR.id, "vision": VISION.id}} if llm else {})})
         if reingest:
             _job(job_id, status="processing", progress=5, stage="ingest", message="Hashing and reading evidence")
-            src = _combined_zip(case_dir, meta, version)
+            src = _combined_zip(case_dir, uploads if uploads is not None else meta.get("uploads", []), version)
             ingest_zip(src, ingest_dir, timezone=meta.get("timezone") or "UTC", case_name=meta.get("title"), overwrite=True,
                        trace=trace)
         _job(job_id, status="processing", progress=40, stage="analysis", message="Analysing evidence")
@@ -231,7 +374,8 @@ def _run_version(job_id: str, case_id: str, version: int, previous: Optional[str
             meta["latest"] = len(meta["versions"]) - 1
             _write_json(case_dir / "case.json", meta)
         trace.finish("ready")  # after case.json lists the version, so a client that sees "ready" can load the case
-        _job(job_id, status="ready", progress=100, stage="done", message="Analysis ready", summary=summary)
+        _job(job_id, status="ready", progress=100, stage="done", message="Analysis ready",
+             summary=_public_summary(summary))
     except Exception as exc:  # noqa: BLE001 - report the failure to the client
         if trace is not None:
             trace.finish("failed")
@@ -280,21 +424,36 @@ def _scalar(v) -> bool:
 # --------------------------------------------------------------------------- routes
 @app.get("/health")
 def health():
-    # llmLive: the investigator's provider key is configured, so an upload may ask for analysis_mode=live (billed).
+    # llmLive: a key is configured *and* this server allows billed live uploads.
     # models: the resolved provider:model per role (never keys), and whether each could call its provider live.
-    return {"ok": True, "time": _now(), "llmLive": INVESTIGATOR.live(), "models": models.summary()}
+    # policy: effective abuse controls, so operators and clients can see why writes or live work are refused.
+    return {"ok": True, "time": _now(), "llmLive": INVESTIGATOR.live() and ALLOW_LIVE, "models": models.summary(),
+            "policy": {"readOnly": READ_ONLY, "uploads": ALLOW_UPLOADS and not READ_ONLY,
+                       "liveUploads": ALLOW_LIVE and not READ_ONLY,
+                       "liveChat": not READ_ONLY and ALLOW_LIVE and chat_service.live(),
+                       "tokenRequired": bool(API_TOKEN),
+                       "chatRateLimitPerMinute": CHAT_LIMITER.per_minute,
+                       "uploadRateLimitPerMinute": UPLOAD_LIMITER.per_minute}}
 
 
 @app.post("/upload")
-async def upload(background: BackgroundTasks, file: UploadFile = File(...), case_name: Optional[str] = Form(None),
-                 timezone_name: Optional[str] = Form(None, alias="timezone"), llm: bool = Form(False),
-                 analysis_mode: str = Form("replay")):
+async def upload(request: Request, background: BackgroundTasks, file: UploadFile = File(...),
+                 case_name: Optional[str] = Form(None), timezone_name: Optional[str] = Form(None, alias="timezone"),
+                 llm: bool = Form(False), analysis_mode: str = Form("replay")):
+    _guard(request, UPLOAD_LIMITER)
+    _read_only_guard()
     # the /docs form pre-fills optional fields with the placeholder "string"; treat that as empty
     case_name = None if (case_name or "").strip() in ("", "string") else case_name
     timezone_name = None if (timezone_name or "").strip() in ("", "string") else timezone_name.strip()
     analysis_mode = (analysis_mode or "").strip().lower() or "replay"
     if analysis_mode not in ("replay", "live"):
         raise ApiError(400, "bad_analysis_mode", "analysis_mode must be 'replay' or 'live'")
+    if not ALLOW_UPLOADS:
+        raise ApiError(403, "uploads_disabled", "this deployment does not accept new uploads; open the demo case "
+                                                "instead, or ask the operator to set MAPLETRACE_ALLOW_UPLOADS=1")
+    if analysis_mode == "live" and not ALLOW_LIVE:
+        raise ApiError(403, "live_disabled", "live (billed) analysis is disabled on this server; use "
+                                             "analysis_mode=replay, or ask the operator to set MAPLETRACE_ALLOW_LIVE=1")
     if analysis_mode == "live" and not INVESTIGATOR.live():
         raise ApiError(400, "needs_api_key", f"live analysis makes billed model calls with {INVESTIGATOR.id} and needs "
                                              f"{INVESTIGATOR.key_hint()} on the server; use analysis_mode=replay")
@@ -313,15 +472,16 @@ async def upload(background: BackgroundTasks, file: UploadFile = File(...), case
     except ApiError:
         shutil.rmtree(case_dir, ignore_errors=True)  # a rejected upload leaves no empty case behind
         raise
+    uploads = [{**info, "stored": "upload_1.zip"}]
     meta = {"caseId": case_id, "title": case_name or Path(file.filename or "case").stem, "created": _now(),
-            "timezone": timezone_name, "llm": bool(llm), "analysis_mode": analysis_mode, "uploads": [{**info, "stored": "upload_1.zip"}], "versions": [],
-            "latest": None}
+            "timezone": timezone_name, "llm": bool(llm), "analysis_mode": analysis_mode, "uploads": uploads,
+            "versions": [], "latest": None}
     _write_json(case_dir / "case.json", meta)
     job_id = uuid.uuid4().hex
     meta["jobId"] = job_id
     _write_json(case_dir / "case.json", meta)
     _job(job_id, status="processing", progress=0, stage="queued", message="Queued", caseId=case_id)
-    background.add_task(_run_version, job_id, case_id, 1, None)
+    background.add_task(_run_version, job_id, case_id, 1, None, uploads=list(uploads))
     return {"jobId": job_id, "caseId": case_id}
 
 
@@ -352,10 +512,13 @@ def _demo_current(case_dir: Path, snapshot_sha: str) -> bool:
 
 
 @app.post("/demo")
-def open_demo(background: BackgroundTasks):
+def open_demo(request: Request, background: BackgroundTasks):
     """Install the committed Kestrel snapshot (ingestion + analysis with recorded LLM results), then reuse it until the
     snapshot changes. A stale install (other snapshot, or no run trace) is replaced; its investigator overrides
-    (`overrides.jsonl`) are kept and re-applied by a re-analysis job (`jobId` in the reply)."""
+    (`overrides.jsonl`) are kept and re-applied by a re-analysis job (`jobId` in the reply).
+
+    The demo entry point stays reachable without a token so the public page keeps working."""
+    _guard(request, DEMO_LIMITER, require_token=False)
     case_dir = _cases() / DEMO_CASE_ID
     if not DEMO_SNAPSHOT.exists():
         if (case_dir / "case.json").exists():
@@ -414,6 +577,8 @@ def status(job_id: str):
         raise ApiError(404, "job_not_found", f"no job {job_id}")
     job = _read_json(p)
     job.pop("trace", None)
+    if isinstance(job.get("summary"), dict):
+        job["summary"] = _public_summary(job["summary"])  # jobs written before the path was stripped
     return job
 
 
@@ -421,10 +586,18 @@ def status(job_id: str):
 def list_cases():
     out = []
     for d in sorted(_cases().iterdir()):
-        if (d / "case.json").exists():
+        # Hidden temp dirs (.demo-*, left by an interrupted install) and malformed case.json files are not
+        # projects: _case_dir rejects their names, so listing them would advertise unopenable duplicates.
+        if not d.is_dir() or not CASE_ID_RE.fullmatch(d.name):
+            continue
+        try:
             m = _read_json(d / "case.json")
-            out.append({"caseId": m["caseId"], "title": m["title"], "created": m["created"], "versions": len(m["versions"]),
-                        "ready": m.get("latest") is not None})
+            if m.get("caseId") != d.name:
+                continue
+            out.append({"caseId": m["caseId"], "title": m["title"], "created": m["created"],
+                        "versions": len(m["versions"]), "ready": m.get("latest") is not None})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # an interrupted write must not break the project list
     return out
 
 
@@ -647,7 +820,8 @@ def chat_status(case_id: str):
 
 
 @app.post("/cases/{case_id}/chat")
-def chat(case_id: str, body: ChatIn):
+def chat(case_id: str, body: ChatIn, request: Request):
+    _guard(request, CHAT_LIMITER)  # an uncached answer can call a billed model; bound anonymous use
     ingest_dir, analysis_dir = _latest_dirs(case_id)
     try:
         return chat_service.ask(case_id, chat_service.case_chat(case_id, ingest_dir, analysis_dir), body.message,
@@ -670,13 +844,19 @@ class OverrideIn(BaseModel):
 
 
 @app.post("/cases/{case_id}/overrides")
-def add_override(case_id: str, body: OverrideIn, background: BackgroundTasks):
+def add_override(case_id: str, body: OverrideIn, request: Request, background: BackgroundTasks):
+    _guard(request, UPLOAD_LIMITER)
+    _read_only_guard()
     case_dir = _case_dir(case_id)
     if body.action not in history.ACTIONS:
         raise ApiError(400, "bad_action", f"action must be one of {sorted(history.ACTIONS)}")
+    meta = _read_json(case_dir / "case.json")
+    if not ALLOW_LIVE and meta.get("analysis_mode") == "live":
+        # Re-analysis of a live case records fresh model responses: billed work the public policy forbids.
+        raise ApiError(403, "live_disabled", "this deployment does not re-analyse live cases; overrides are disabled "
+                                             "for them")
     entry = history.append_override(case_dir / "overrides.jsonl", body.target_key, body.action, body.value, body.note,
                                     body.investigator)
-    meta = _read_json(case_dir / "case.json")
     job_id = None
     if meta.get("latest") is not None:
         v = meta["versions"][meta["latest"]]
@@ -698,28 +878,40 @@ def _reanalyse(job_id: str, case_id: str, v: dict) -> None:
                                      "created": _now(), "changes": summary["changes"], "reason": "override"})
             meta["latest"] = len(meta["versions"]) - 1
             _write_json(case_dir / "case.json", meta)
-        _job(job_id, status="ready", progress=100, stage="done", message="Analysis ready", summary=summary)
+        _job(job_id, status="ready", progress=100, stage="done", message="Analysis ready",
+             summary=_public_summary(summary))
     except Exception as exc:  # noqa: BLE001
         _job(job_id, status="failed", progress=100, stage="failed", message=f"{type(exc).__name__}: {exc}")
 
 
 @app.post("/cases/{case_id}/evidence")
-async def add_evidence(case_id: str, background: BackgroundTasks, file: UploadFile = File(...)):
+async def add_evidence(case_id: str, request: Request, background: BackgroundTasks, file: UploadFile = File(...)):
+    _guard(request, UPLOAD_LIMITER)
+    _read_only_guard()
+    if not ALLOW_UPLOADS:
+        raise ApiError(403, "uploads_disabled", "this deployment does not accept new evidence; open the demo case "
+                                                "instead")
     case_dir = _case_dir(case_id)
     meta = _read_json(case_dir / "case.json")
-    n = len(meta["uploads"]) + 1
-    info = await _save_upload(file, case_dir / "uploads" / f"upload_{n}.zip")
-    previous = None
-    if meta.get("latest") is not None:
-        previous = str(case_dir / meta["versions"][meta["latest"]]["analysis_dir"])
+    if not ALLOW_LIVE and meta.get("analysis_mode") == "live":
+        # Adding evidence re-analyses the case, which for a live case records new model responses.
+        raise ApiError(403, "live_disabled", "this deployment does not re-analyse live cases; added evidence is "
+                                             "disabled for them")
+    # A unique stored name means concurrent requests cannot overwrite each other's evidence. The number is not
+    # needed for display: _combined_zip uses the stem only as the folder prefix inside the combined archive.
+    stored = f"upload_{uuid.uuid4().hex[:12]}.zip"
+    info = await _save_upload(file, case_dir / "uploads" / stored)
     with _lock:
-        meta = _read_json(case_dir / "case.json")
-        meta["uploads"].append({**info, "stored": f"upload_{n}.zip"})
+        meta = _read_json(case_dir / "case.json")  # re-read: another request may have added evidence meanwhile
+        previous = (str(case_dir / meta["versions"][meta["latest"]]["analysis_dir"])
+                    if meta.get("latest") is not None else None)
+        version = _allocate_version(meta)
+        meta["uploads"].append({**info, "stored": stored})
         _write_json(case_dir / "case.json", meta)
-    version = len({v["ingest_dir"] for v in meta["versions"]}) + 1
+        uploads = list(meta["uploads"])
     job_id = uuid.uuid4().hex
     _job(job_id, status="processing", progress=0, stage="queued", message="Queued", caseId=case_id)
-    background.add_task(_run_version, job_id, case_id, version, previous)
+    background.add_task(_run_version, job_id, case_id, version, previous, uploads=uploads)
     return {"jobId": job_id, "caseId": case_id, "version": version}
 
 

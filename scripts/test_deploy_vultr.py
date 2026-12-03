@@ -188,5 +188,56 @@ class DeployTests(unittest.TestCase):
             deploy.backup_config('http://example.org', 'backup-bucket', 'key', 'secret')
 
 
+class ApiPolicyConfigTests(unittest.TestCase):
+    """The public deployment must not expose anonymous billed work (report finding 2)."""
+
+    def setUp(self):
+        self.compose = (Path(__file__).with_name('compose.vultr.yaml')).read_text()
+
+    def test_public_compose_is_read_only(self):
+        self.assertRegex(self.compose, r'MAPLETRACE_READ_ONLY:\s*\$\{MAPLETRACE_READ_ONLY:-1\}')
+        self.assertRegex(self.compose, r'MAPLETRACE_ALLOW_UPLOADS:\s*\$\{MAPLETRACE_ALLOW_UPLOADS:-0\}')
+        self.assertRegex(self.compose, r'MAPLETRACE_ALLOW_LIVE:\s*\$\{MAPLETRACE_ALLOW_LIVE:-0\}')
+        self.assertRegex(self.compose, r'MAPLETRACE_TRUST_PROXY:\s*["\']1["\']')
+
+    def test_local_compose_keeps_docs_uploads_and_live_work_enabled(self):
+        local = (Path(__file__).parent.parent / 'compose.yaml').read_text()
+        self.assertRegex(local, r'MAPLETRACE_READ_ONLY:\s*\$\{MAPLETRACE_READ_ONLY:-0\}')
+        self.assertRegex(local, r'MAPLETRACE_ALLOW_UPLOADS:\s*\$\{MAPLETRACE_ALLOW_UPLOADS:-1\}')
+        self.assertRegex(local, r'MAPLETRACE_ALLOW_LIVE:\s*\$\{MAPLETRACE_ALLOW_LIVE:-1\}')
+
+    def test_public_compose_bounds_billed_and_storage_heavy_writes(self):
+        for name, default in (('MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN', 6),
+                              ('MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN', 10),
+                              ('MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN', 6)):
+            with self.subTest(name=name):
+                self.assertRegex(self.compose, rf'{name}:\s*\$\{{{name}:-{default}\}}')
+        self.assertNotRegex(self.compose, r'MAPLETRACE_(CHAT|UPLOAD|DEMO)_RATE_LIMIT_PER_MIN:\s*["\']?0')
+
+    def test_caddy_serves_scoped_security_headers(self):
+        caddy = (Path(__file__).parent.parent / 'frontend' / 'Caddyfile').read_text()
+        for header in ('X-Content-Type-Options nosniff', 'X-Frame-Options SAMEORIGIN',
+                       'Referrer-Policy strict-origin-when-cross-origin',
+                       'Permissions-Policy "camera=(), microphone=(), geolocation=()"',
+                       'Strict-Transport-Security "max-age=31536000"'):
+            with self.subTest(header=header):
+                self.assertIn(header, caddy)
+        # The page CSP must not apply to /api: the backend's own sandbox policy and PDF previews rely on it.
+        self.assertIn('@frontend not path /api/*', caddy)
+        self.assertIn('header @frontend {', caddy)
+        self.assertIn("Content-Security-Policy \"default-src 'self'", caddy)
+        self.assertIn("frame-ancestors 'none'", caddy)
+        self.assertIn('style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com', caddy)
+        self.assertIn('font-src \'self\' https://fonts.gstatic.com', caddy)
+        self.assertNotIn('\n\theader {\n\t\tContent-Security-Policy', caddy, "CSP must stay scoped, not global")
+
+    def test_deployment_env_accepts_the_policy_settings(self):
+        for name in ('MAPLETRACE_READ_ONLY', 'MAPLETRACE_ALLOW_UPLOADS', 'MAPLETRACE_ALLOW_LIVE',
+                     'MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN', 'MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN',
+                     'MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN'):
+            with self.subTest(name=name):
+                self.assertIn(name, deploy.BACKEND_ENV_KEYS)
+
+
 if __name__ == '__main__':
     unittest.main()
