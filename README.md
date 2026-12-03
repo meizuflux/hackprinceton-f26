@@ -204,6 +204,8 @@ make backend-test        # pytest, including a full Kestrel ingestion
 make data-verify         # rebuild the case and check every file hash
 ```
 
+Codex design hooks use the bundled Impeccable engine, which is never downloaded inside the five-second edit hook. Run `make hooks-setup` once per machine to install the pinned, checksum-verified engine; `make hooks-test` covers hook routing.
+
 Text, CSV and JSON output is byte-stable, while ZIP, JPEG and MP4 bytes depend on the host and ffmpeg build. A `make data-verify` hash mismatch on another machine can therefore be platform drift rather than corruption; see [generator/EVALUATION.md](generator/EVALUATION.md) (P1 item 1).
 
 The pipeline also runs from the command line, from `backend/`:

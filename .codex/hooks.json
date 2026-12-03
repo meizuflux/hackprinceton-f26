@@ -1,0 +1,32 @@
+{
+  "description": "Impeccable design hooks. Run `make hooks-setup` once so the checksum-verified engine is installed outside the hook timeout.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; exec \"$root/.agents/skills/impeccable/scripts/codex-hook\"'",
+            "commandWindows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand JAByACAAPQAgACYAIABnAGkAdAAgAHIAZQB2AC0AcABhAHIAcwBlACAALQAtAHMAaABvAHcALQB0AG8AcABsAGUAdgBlAGwAIAAyAD4AJABuAHUAbABsADsAIABpAGYAIAAoACQATABBAFMAVABFAFgASQBUAEMATwBEAEUAIAAtAGUAcQAgADAAIAAtAGEAbgBkACAAJAByACkAIAB7ACAAJAByAG8AbwB0ACAAPQAgACgAWwBzAHQAcgBpAG4AZwBdACgAJAByACAAfAAgAFMAZQBsAGUAYwB0AC0ATwBiAGoAZQBjAHQAIAAtAEYAaQByAHMAdAAgADEAKQApAC4AVAByAGkAbQAoACkAOwAgACQAcwBjAHIAaQBwAHQAIAA9ACAASgBvAGkAbgAtAFAAYQB0AGgAIAAkAHIAbwBvAHQAIAAnAC4AYQBnAGUAbgB0AHMAXABzAGsAaQBsAGwAcwBcAGkAbQBwAGUAYwBjAGEAYgBsAGUAXABzAGMAcgBpAHAAdABzAFwAYwBvAGQAZQB4AC0AaABvAG8AawAuAHAAcwAxACcAOwAgAGkAZgAgACgAVABlAHMAdAAtAFAAYQB0AGgAIAAkAHMAYwByAGkAcAB0ACkAIAB7ACAAJgAgACQAcwBjAHIAaQBwAHQAIAB9ACAAfQA=",
+            "timeout": 5,
+            "statusMessage": "Checking UI changes"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; exec \"$root/.agents/skills/impeccable/scripts/codex-hook\"'",
+            "commandWindows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand JAByACAAPQAgACYAIABnAGkAdAAgAHIAZQB2AC0AcABhAHIAcwBlACAALQAtAHMAaABvAHcALQB0AG8AcABsAGUAdgBlAGwAIAAyAD4AJABuAHUAbABsADsAIABpAGYAIAAoACQATABBAFMAVABFAFgASQBUAEMATwBEAEUAIAAtAGUAcQAgADAAIAAtAGEAbgBkACAAJAByACkAIAB7ACAAJAByAG8AbwB0ACAAPQAgACgAWwBzAHQAcgBpAG4AZwBdACgAJAByACAAfAAgAFMAZQBsAGUAYwB0AC0ATwBiAGoAZQBjAHQAIAAtAEYAaQByAHMAdAAgADEAKQApAC4AVAByAGkAbQAoACkAOwAgACQAcwBjAHIAaQBwAHQAIAA9ACAASgBvAGkAbgAtAFAAYQB0AGgAIAAkAHIAbwBvAHQAIAAnAC4AYQBnAGUAbgB0AHMAXABzAGsAaQBsAGwAcwBcAGkAbQBwAGUAYwBjAGEAYgBsAGUAXABzAGMAcgBpAHAAdABzAFwAYwBvAGQAZQB4AC0AaABvAG8AawAuAHAAcwAxACcAOwAgAGkAZgAgACgAVABlAHMAdAAtAFAAYQB0AGgAIAAkAHMAYwByAGkAcAB0ACkAIAB7ACAAJgAgACQAcwBjAHIAaQBwAHQAIAB9ACAAfQA=",
+            "timeout": 30,
+            "statusMessage": "Design deep pass"
+          }
+        ]
+      }
+    ]
+  }
+}

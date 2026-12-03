@@ -1,5 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help frontend-install frontend-dev frontend-build frontend-test frontend-preview frontend-format \
+	hooks-setup hooks-test \
 	data-install data-generate data-verify data-truth backend-install backend-test backend-ingest-kestrel \
 	backend-analyze-kestrel backend-serve backend-seed-kestrel backend-llm-record backend-vision-record backend-label-record backend-demo-snapshot backend-chat-record dev \
 	docker-up docker-down docker-logs vultr-deploy vultr-test
@@ -20,6 +21,8 @@ help:
 	@echo "make frontend-test     Run contract tests"
 	@echo "make frontend-preview  Preview the production build"
 	@echo "make frontend-format   Format source files"
+	@echo "make hooks-setup       Install the pinned Impeccable hook engine (checksum-verified)"
+	@echo "make hooks-test        Run the Codex hook routing tests"
 	@echo "make data-install      Install generator dependencies with uv (UV=uv)"
 	@echo "make data-generate     Regenerate the synthetic Kestrel case in cases/kestrel/"
 	@echo "make data-verify       Rebuild the case in a temp dir and check every file hash"
@@ -59,6 +62,12 @@ frontend-preview:
 
 frontend-format:
 	cd frontend && bun run --bun format
+
+hooks-setup:
+	.agents/skills/impeccable/scripts/impeccable engine-probe
+
+hooks-test:
+	sh .codex/hooks/test-codex-hook.sh
 
 data-install:
 	$(UV) sync --locked --script $(GENERATOR)
