@@ -18,59 +18,26 @@ interface LandingPageProps {
 /*
  * Every example on this page is quoted from the fictional Kestrel case in cases/kestrel/evidence,
  * with the citation the backend gives it in the committed demo snapshot (backend/demo/kestrel.tar.gz):
- * the hero is contradiction X-01, the side-by-side example is X-02 with its listed possible reasons,
- * and the evidence counts come from that run's ingest summary. They are illustrations for the page,
- * not data the workspace reads.
+ * the hero is contradiction X-01, and the case premise comes from the generated evidence. They are
+ * illustrations for the page, not data the workspace reads.
  */
 
 const PIPELINE_STEPS = [
   {
-    title: "Hash and parse every file",
-    body: "Each file is hashed with SHA-256 and checked against the case manifest before it is read. Working copies are read-only. Every row, line or page becomes a record that remembers where it came from.",
-    detail: "56 of 56 manifest hashes match",
+    title: "Verify and ingest",
+    body: "Files are hashed against the manifest and kept as read-only copies. Every row, line or page becomes a record with its locator, a UTC time and a flag for any time-zone assumption.",
+    detail: "SHA-256 · manifest check · read-only copies",
   },
   {
-    title: "Put every time on one clock",
-    body: "Times are converted to UTC with an uncertainty window. When a file has no time zone, the assumed one is flagged. Times people give in statements stay marked as asserted, not recorded.",
-    detail: "EV-070 · local time, no offset → flagged",
+    title: "Connect and reason",
+    body: "Rules find key events, contradictions and gaps. Classical ML adds leads, and an optional AI agent proposes cited insights; model output never changes the findings.",
+    detail: "rules · classical ML · agent",
   },
   {
-    title: "Flag patterns with rules and classical ML",
-    body: "Rules find conflicting records, missing periods and gaps in coverage. Clustering and outlier models add leads, such as a day that breaks someone's routine. Model leads never change the findings.",
-    detail: "DBSCAN · Isolation Forest · TF-IDF",
+    title: "Inspect and defend",
+    body: "Every card, thread and insight opens the file, row or line it came from. Contradictions list possible explanations, not a verdict, and the audit chain can be re-verified.",
+    detail: "citations resolve · hashes match · audit chain",
   },
-  {
-    title: "An AI agent proposes cited insights",
-    body: "An agent reads the records through search tools and suggests connections. Each suggestion must cite records that exist, and it is shown as an inference, apart from what the records show.",
-    detail: "uncited insights are rejected",
-  },
-  {
-    title: "Everything links back to the source",
-    body: "Every card, thread, gap and insight opens the original file at the cited row or line. Each step is written to a hash-chained audit log that can be verified afterwards.",
-    detail: "EV-075 row 72 → ws_exec0001.csv, line 72",
-  },
-];
-
-const POSSIBLE_REASONS = [
-  "A credential, account or device was used by someone other than its owner.",
-  "The two places are closer than they look (adjacent rooms or a remote session).",
-  "One of the systems has a clock offset.",
-  "Some record times have no time zone and were read as America/Los_Angeles; a wrong assumption would shift them by hours.",
-];
-
-const EVIDENCE_TYPES = [
-  { type: "Carrier call records", files: 2, records: "2,216" },
-  { type: "System and access logs", files: 12, records: "2,145" },
-  { type: "Phone location history", files: 1, records: "509" },
-  { type: "Calendar", files: 1, records: "224" },
-  { type: "Messages", files: 2, records: "208" },
-  { type: "Written statements", files: 9, records: "175" },
-  { type: "Interview transcripts", files: 3, records: "63" },
-  { type: "DNA lab results", files: 2, records: "54" },
-  { type: "Reports and notes", files: 4, records: "16" },
-  { type: "Photos", files: 11, records: "11" },
-  { type: "Email", files: 5, records: "5" },
-  { type: "CCTV clips", files: 4, records: "4" },
 ];
 
 export function LandingPage({
@@ -78,13 +45,8 @@ export function LandingPage({
   onDemo,
   opening,
   error,
-  caseData,
 }: LandingPageProps) {
-  const demoButtonLabel = opening
-    ? "Opening case…"
-    : caseData?.title
-      ? `Explore ${caseData.title}`
-      : "Explore the demo case";
+  const demoButtonLabel = opening ? "Opening case…" : "Explore the demo case";
 
   function handleOpenCase() {
     if (onDemo) {
@@ -114,27 +76,22 @@ export function LandingPage({
             <a href="#pipeline" className="landing-link">
               How it works
             </a>
-            <a href="#contradiction" className="landing-link">
-              Contradictions
-            </a>
-            <a href="#evidence" className="landing-link">
-              Evidence
-            </a>
             <a href="#kestrel" className="landing-link">
-              Kestrel case
+              The case
             </a>
           </nav>
 
           <div className="landing-nav-actions">
-            <button
-              type="button"
-              className="button button-primary landing-nav-btn"
-              onClick={handleOpenCase}
-              disabled={opening}
+            <a
+              className="landing-link landing-nav-projects"
+              href="/projects"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/projects");
+              }}
             >
-              {opening ? "Opening case…" : "Explore demo"}
-              <ArrowRight size={15} aria-hidden="true" />
-            </button>
+              Projects
+            </a>
           </div>
         </div>
       </header>
@@ -165,8 +122,7 @@ export function LandingPage({
               <p className="landing-hero-lead">
                 MapleTrace turns a case archive of logs, phone extractions,
                 photos, CCTV and statements into an evidence board. Every card
-                and thread opens the file and line it came from, and where a
-                statement and a record disagree, the board shows you both.
+                and thread opens the file and line it came from.
               </p>
 
               <div className="landing-hero-ctas">
@@ -175,6 +131,7 @@ export function LandingPage({
                   className="button button-primary hero-btn-primary"
                   onClick={handleOpenCase}
                   disabled={opening}
+                  aria-busy={opening}
                 >
                   {demoButtonLabel}
                   <ArrowRight size={17} aria-hidden="true" />
@@ -185,10 +142,15 @@ export function LandingPage({
                   onUpload={() => navigate("/projects/new")}
                 />
               </div>
-              {!UPLOADS_ENABLED && (
+              {(!UPLOADS_ENABLED || api.mode === "mock") && (
                 <p className="landing-hero-note" id="hero-upload-note">
-                  <Lock size={13} aria-hidden="true" />
-                  {UPLOADS_OFF_REASON} The demo opens a fictional case.
+                  {!UPLOADS_ENABLED && <Lock size={13} aria-hidden="true" />}
+                  <span>
+                    {!UPLOADS_ENABLED && UPLOADS_OFF_REASON}
+                    {!UPLOADS_ENABLED && api.mode === "mock" && " "}
+                    {api.mode === "mock" &&
+                      "In mock mode, ZIP contents are never read."}
+                  </span>
                 </p>
               )}
             </div>
@@ -197,7 +159,7 @@ export function LandingPage({
               <div
                 className="micro-pinboard-canvas"
                 role="img"
-                aria-label="Two pinned cards joined by a red contradiction thread: Richard Halvorsen's interview statement and a badge record"
+                aria-label="Contradiction example: Richard Halvorsen's statement, cited EV-090 line 14, that he was home for a quiet night, joined by a red thread to a badge record, cited EV-070 event BDG-000614, showing access at the P2 garage elevator lobby door at 21:36."
               >
                 <svg
                   className="micro-pinboard-svg"
@@ -243,7 +205,7 @@ export function LandingPage({
               </div>
 
               <figcaption className="micro-sources">
-                <span className="micro-sources-title">Cited sources</span>
+                <span className="micro-sources-title">Cited evidence</span>
                 <dl className="micro-source-list">
                   <div>
                     <dt>EV-090:line=14</dt>
@@ -273,10 +235,12 @@ export function LandingPage({
         <section className="landing-section" id="pipeline">
           <div className="landing-section-header">
             <h2 className="landing-section-title">
-              What happens to a case archive
+              How a case becomes a board
             </h2>
             <p className="landing-section-desc">
-              Five steps, in this order. Each one is written to the audit log.
+              Ingestion and reasoning are deterministic until the optional AI
+              layer, which only adds cited leads. Every step is written to a
+              hash-chained audit log.
             </p>
             {api.mode === "mock" && (
               <p className="landing-mock-note">
@@ -300,231 +264,31 @@ export function LandingPage({
           </ol>
         </section>
 
-        <section className="landing-section" id="contradiction">
-          <div className="landing-section-header">
-            <h2 className="landing-section-title">When two records disagree</h2>
-            <p className="landing-section-desc">
-              MapleTrace puts both records side by side with their sources,
-              lists what could explain the conflict, and leaves the conclusion
-              to you.
-            </p>
-          </div>
-
-          <div className="dispute">
-            <div className="dispute-records">
-              <article className="dispute-record">
-                <p className="dispute-cite">
-                  <span>EV-075 · row 72</span>
-                  <span className="dispute-kind">Recorded</span>
-                </p>
-                <p className="dispute-time">
-                  22:50:30 <span>PDT · Sat 17 Oct</span>
-                </p>
-                <h3>Keyboard or mouse activity on workstation AUR-EXEC-0001</h3>
-                <p className="dispute-meta">
-                  Account AURION\rhalvorsen. The file stores UTC (05:50:30Z).
-                </p>
-              </article>
-
-              <div className="dispute-gap" aria-hidden="true">
-                <span>17 s apart</span>
-              </div>
-
-              <article className="dispute-record">
-                <p className="dispute-cite">
-                  <span>EV-070 · BDG-000620</span>
-                  <span className="dispute-kind">Recorded</span>
-                </p>
-                <p className="dispute-time">
-                  22:50:47 <span>PDT · Sat 17 Oct</span>
-                </p>
-                <h3>
-                  Halvorsen&rsquo;s badge opens the Executive Briefing Center,
-                  room 4-12
-                </h3>
-                <p className="dispute-meta">
-                  Badge BID-100001. The file stores local time with no offset,
-                  so the time zone is flagged as an assumption.
-                </p>
-              </article>
-            </div>
-
-            <div className="dispute-reading">
-              <div>
-                <h3 className="dispute-subhead">Possible reasons</h3>
-                <ul className="dispute-reasons">
-                  {POSSIBLE_REASONS.map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-                </ul>
-              </div>
-              <p className="dispute-note">
-                <strong>Not proof.</strong> A contradiction is an open question.
-                MapleTrace does not decide which record is right or say that
-                anyone lied. It suggests what would settle it: CCTV, an
-                access-system audit, or the workstation itself.
+        <section
+          className="landing-section landing-kestrel-section"
+          id="kestrel"
+        >
+          <div className="kestrel-panel">
+            <div className="kestrel-copy">
+              <h2 className="landing-section-title">The Kestrel case</h2>
+              <p className="kestrel-premise">
+                An unreleased AX-9 GPU engineering sample went missing from a
+                secure cabinet at Aurion Compute over the weekend of 17 October.
+                The archive holds badge and access logs, call records, location
+                history, CCTV, interviews and lab reports.
               </p>
             </div>
-          </div>
-        </section>
 
-        <section className="landing-section" id="evidence">
-          <div className="landing-section-header">
-            <h2 className="landing-section-title">
-              What the Kestrel archive holds
-            </h2>
-            <p className="landing-section-desc">
-              57 files of twelve kinds, read into 5,630 records. Each file’s
-              type is detected from its contents, with the file name as a hint.
-            </p>
-          </div>
-
-          <table className="evidence-table">
-            <caption className="landing-sr-only">
-              Files and records by evidence type in the Kestrel case
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Evidence</th>
-                <th scope="col">Files</th>
-                <th scope="col">Records</th>
-              </tr>
-            </thead>
-            <tbody>
-              {EVIDENCE_TYPES.map((row) => (
-                <tr key={row.type}>
-                  <th scope="row">{row.type}</th>
-                  <td>{row.files}</td>
-                  <td>{row.records}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
-        <section className="landing-section" id="defensibility">
-          <div className="landing-section-header">
-            <h2 className="landing-section-title">Built to be checked</h2>
-          </div>
-
-          <div className="principles-grid">
-            <div className="principle">
-              <h3>Independent sources, not repeats</h3>
+            <aside className="kestrel-note" aria-label="About the demo">
               <p>
-                Corroboration counts independent origins. Ten forwarded copies
-                of one email count once.
+                <strong>Fictional case.</strong> Every person, company, phone
+                number and record is invented for this HackPrinceton prototype.
               </p>
-            </div>
-            <div className="principle">
-              <h3>An audit chain you can verify</h3>
               <p>
-                Every parse, analysis step and investigator override is appended
-                to a hash-chained log. A verify command confirms nothing was
-                changed afterwards.
+                The demo replays a finished analysis, so the board opens
+                instantly and makes no model calls.
               </p>
-            </div>
-            <div className="principle">
-              <h3>No protected attributes</h3>
-              <p>
-                Nationality and similar fields are never model features and
-                never returned. The Kestrel case includes a deliberate bias trap
-                to test this.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <section className="landing-section case-study-section" id="kestrel">
-          <div className="case-study-banner">
-            <div className="case-study-content">
-              <h2 className="case-study-title">The Kestrel case</h2>
-              <p className="case-study-summary">
-                An unreleased AX-9 “Kestrel” GPU engineering sample went missing
-                from a secure cabinet in the Executive Briefing Center of Aurion
-                Compute over the weekend of October 17. Every person, company
-                and record in it is fictional.
-              </p>
-
-              <dl className="case-study-stats">
-                <div className="stat-item">
-                  <dt>Files</dt>
-                  <dd>57</dd>
-                </div>
-                <div className="stat-item">
-                  <dt>Records</dt>
-                  <dd>5,630</dd>
-                </div>
-                <div className="stat-item">
-                  <dt>Photos and clips</dt>
-                  <dd>15</dd>
-                </div>
-              </dl>
-
-              <div className="case-study-actions">
-                <button
-                  type="button"
-                  className="button button-primary"
-                  onClick={handleOpenCase}
-                  disabled={opening}
-                >
-                  {opening ? "Opening case…" : "Open the Kestrel case"}
-                  <ArrowRight size={16} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            <div className="case-study-preview-box">
-              <h3 className="preview-box-header">Saturday 17 October</h3>
-              <ul className="case-events-timeline">
-                <li>
-                  <span className="event-time">21:00–23:30 · EV-024</span>
-                  <p className="highlight-text">
-                    Floor 4 cameras offline for scheduled maintenance
-                  </p>
-                </li>
-                <li>
-                  <span className="event-time">21:36 · EV-070</span>
-                  <p>Halvorsen’s badge opens the P2 garage elevator door</p>
-                </li>
-                <li>
-                  <span className="event-time">22:50 · EV-075, EV-070</span>
-                  <p className="highlight-text">
-                    His workstation is active as his badge opens room 4-12
-                  </p>
-                </li>
-                <li>
-                  <span className="event-time">22:51 · EV-001</span>
-                  <p>Cabinet opened with an executive override on his badge</p>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </section>
-
-        <section className="landing-bottom-cta">
-          <div className="bottom-cta-container">
-            <h2 className="bottom-cta-title">Open the Kestrel case</h2>
-            <p className="bottom-cta-lead">
-              Watch the recorded run build the board, then open any card to see
-              the file and line it came from.
-            </p>
-
-            <div className="bottom-cta-buttons">
-              <button
-                type="button"
-                className="button button-primary cta-large-btn"
-                onClick={handleOpenCase}
-                disabled={opening}
-              >
-                {demoButtonLabel}
-                <ArrowRight size={17} aria-hidden="true" />
-              </button>
-            </div>
-
-            <p className="synthetic-disclosure">
-              Fictional case: every person, company, phone number (555-01xx),
-              plate and record is made up for this prototype.
-            </p>
+            </aside>
           </div>
         </section>
       </main>
@@ -542,37 +306,25 @@ export function LandingPage({
             </p>
           </div>
 
-          <div className="footer-links-col">
-            <span className="footer-group-title">Workspace</span>
-            <button
-              type="button"
-              className="footer-link-btn"
-              onClick={handleOpenCase}
-              disabled={opening}
-            >
-              Demo case
-            </button>
-            <button
-              type="button"
-              className="footer-link-btn"
-              onClick={() => navigate("/projects")}
+          <nav className="footer-links-col" aria-label="Page links">
+            <span className="footer-group-title">Navigate</span>
+            <a
+              className="footer-link"
+              href="/projects"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/projects");
+              }}
             >
               Projects
-            </button>
-            {UPLOADS_ENABLED ? (
-              <button
-                type="button"
-                className="footer-link-btn"
-                onClick={() => navigate("/projects/new")}
-              >
-                Upload a case ZIP
-              </button>
-            ) : (
-              <span className="footer-link-off">
-                Upload a case ZIP <span>(off for the demo)</span>
-              </span>
-            )}
-          </div>
+            </a>
+            <a className="footer-link" href="#pipeline">
+              How it works
+            </a>
+            <a className="footer-link" href="#kestrel">
+              The case
+            </a>
+          </nav>
 
           <div className="footer-links-col">
             <span className="footer-group-title">On the board</span>
@@ -611,6 +363,7 @@ function UploadButton({
         type="button"
         className={`button button-secondary ${className ?? ""}`}
         onClick={onUpload}
+        aria-describedby={api.mode === "mock" ? noteId : undefined}
       >
         Upload case ZIP
       </button>

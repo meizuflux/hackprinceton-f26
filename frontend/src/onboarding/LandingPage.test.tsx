@@ -7,9 +7,14 @@ const render = (props: { opening?: boolean; error?: string } = {}) =>
     <LandingPage navigate={() => {}} onDemo={() => {}} {...props} />,
   );
 
-const footerDemoButton = (html: string) =>
+const heroDemoButton = (html: string) =>
   html.match(
-    /<button[^>]*class="footer-link-btn"[^>]*>Demo case<\/button>/,
+    /<button[^>]*class="[^"]*hero-btn-primary[^"]*"[^>]*>[\s\S]*?<\/button>/,
+  )?.[0];
+
+const retryButton = (html: string) =>
+  html.match(
+    /<button[^>]*class="[^"]*landing-demo-alert-retry[^"]*"[^>]*>Try again<\/button>/,
   )?.[0];
 
 describe("landing demo recovery", () => {
@@ -23,14 +28,18 @@ describe("landing demo recovery", () => {
       "The demo case is not available on this deployment. Try again later.",
     );
     expect(html).toContain("Try again");
+    expect(retryButton(html)).not.toContain("disabled");
   });
 
   it("has no alert while the demo is not failing", () => {
     expect(render()).not.toContain('role="alert"');
   });
 
-  it("disables the footer demo trigger while a case opens", () => {
-    expect(footerDemoButton(render({ opening: true }))).toContain("disabled");
-    expect(footerDemoButton(render())).not.toContain("disabled");
+  it("disables demo triggers while a case opens", () => {
+    expect(heroDemoButton(render({ opening: true }))).toContain("disabled");
+    expect(heroDemoButton(render())).not.toContain("disabled");
+    expect(
+      retryButton(render({ opening: true, error: "Temporary failure." })),
+    ).toContain("disabled");
   });
 });
