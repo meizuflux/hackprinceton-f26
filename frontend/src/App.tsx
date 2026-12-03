@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api/client";
 import { isApiError } from "./api/http";
+import { loadRetryDelay, shouldRetryLoad } from "./api/retry";
 import type { Selection } from "./components/Inspector";
 import { WorkspaceRoute } from "./components/WorkspaceRoute";
 import {
@@ -47,8 +48,8 @@ export default function App() {
       route.kind === "case" ||
       route.kind === "projects" ||
       route.kind === "new-project",
-    retry: (count, error) =>
-      count < 2 && (!isApiError(error) || error.status >= 500),
+    retry: shouldRetryLoad,
+    retryDelay: loadRetryDelay,
     // A case opened while its import still runs becomes loadable when it finishes.
     refetchInterval: (query) =>
       isApiError(query.state.error, "not_ready") && routeCaseId !== failedCaseId
