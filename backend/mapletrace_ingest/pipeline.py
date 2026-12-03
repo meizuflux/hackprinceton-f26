@@ -102,6 +102,10 @@ class Ingestor:
         self._file_tz: dict[int, ZoneInfo] = {}
         self.trace = options.trace
         self._manifest_match: dict[int, bool] = {}
+        self._manifest_seen_rows: dict[int, dict] = {}
+        self._manifest_checks: list[dict] = []
+        self._external_owners: dict[str, int] = {}
+        self._json_manifest_status: dict[int, tuple[bool, str | None]] = {}
         self._hash_traced = False
 
     # ------------------------------------------------------------------ run
@@ -237,75 +241,216 @@ class Ingestor:
         self.audit.write("intake", "timezone_from_manifest", {"timezone": tz_name, "source": source}, fid)
 
     def _load_manifest(self) -> None:
-        for fid, meta in list(self._file_cache.items()):
+        # Files are visited in path order, not zip order, so the first claimant of an evidence ID (and therefore
+        # any deterministic disambiguating suffix) does not depend on how the upload happened to be zipped.
+        for fid, meta in sorted(self._file_cache.items(), key=lambda item: (item[1]["original_path"], item[0])):
             name = Path(meta["original_path"]).name.lower()
             if name in MANIFEST_NAMES:
-                try:
-                    self.manifest = json.loads(meta["path"].read_text(encoding="utf-8-sig"))
-                except (ValueError, OSError) as exc:
-                    self.audit.write("intake", "manifest_unreadable", {"error": str(exc)}, fid)
-                    continue
-                self.audit.write("intake", "manifest_loaded", {"keys": sorted(self.manifest)}, fid)
-                if self.manifest.get("timezone"):
-                    self._set_case_tz(self.manifest["timezone"], "case_manifest.json", fid)
-                if self.manifest.get("case_name") and not self.opts.case_name:
-                    self.conn.execute("UPDATE case_info SET value=? WHERE key='case_name'", (self.manifest["case_name"],))
+                self._load_json_manifest(fid, meta)
             elif name in MANIFEST_CSV_NAMES:
-                self._load_csv_manifest(fid, meta)
+                self._manifest_checks.append(self._load_csv_manifest(fid, meta))
+        if len(self._manifest_checks) > 1:
+            # The report shows one manifest check. Combine added evidence bundles instead of letting the last
+            # manifest hide whether the others' hashes matched.
+            merged = {
+                "matched": sum(c["matched"] for c in self._manifest_checks),
+                "mismatched": list(dict.fromkeys(p for c in self._manifest_checks for p in c["mismatched"])),
+                "listed_but_missing": list(dict.fromkeys(p for c in self._manifest_checks for p in c["listed_but_missing"])),
+                "manifests": len(self._manifest_checks),
+            }
+            optional = {
+                "unhashed": list(dict.fromkeys(p for c in self._manifest_checks for p in c["unhashed"])),
+                "invalid_rows": sum(c["invalid_rows"] for c in self._manifest_checks),
+                "repeated_rows": sum(c["repeated_rows"] for c in self._manifest_checks),
+                "evidence_id_renames": sum(c["evidence_id_renames"] for c in self._manifest_checks),
+                "invalid_evidence_ids": sum(c["invalid_evidence_ids"] for c in self._manifest_checks),
+            }
+            merged.update({key: value for key, value in optional.items() if value})
+            self.audit.write("intake", "manifest_hashes_checked", merged)
 
-    def _load_csv_manifest(self, fid: int, meta: dict) -> None:
-        """MANIFEST.csv (path, sha256, evidence_id, custodian, time_basis, ...): verify hashes against what
-        arrived, attach evidence IDs, and learn each file's time basis (UTC vs local wall time)."""
-        import csv
+    def _load_json_manifest(self, fid: int, meta: dict) -> None:
+        """A JSON case manifest is advisory metadata: a malformed top level or field is audited and ignored, and
+        the manifest file is still inventoried instead of being parsed as ordinary evidence."""
         try:
-            rows = list(csv.DictReader(meta["path"].read_text(encoding="utf-8-sig").splitlines()))
-        except (OSError, csv.Error) as exc:
+            raw = json.loads(meta["path"].read_text(encoding="utf-8-sig"))
+        except (ValueError, OSError, UnicodeError) as exc:
+            self._json_manifest_status[fid] = (False, str(exc))
             self.audit.write("intake", "manifest_unreadable", {"error": str(exc)}, fid)
             return
-        if not rows or "path" not in rows[0] or "sha256" not in rows[0]:
+        if not isinstance(raw, dict):
+            message = f"top level is {type(raw).__name__}, expected an object"
+            self._json_manifest_status[fid] = (False, message)
+            self.audit.write("intake", "manifest_invalid", {"error": message}, fid)
             return
+        self._json_manifest_status[fid] = (True, None)
+        self.manifest = raw
+        self.audit.write("intake", "manifest_loaded", {"keys": sorted(str(k) for k in raw)}, fid)
+        tz = raw.get("timezone")
+        if tz is not None:
+            if isinstance(tz, str) and tz.strip():
+                self._set_case_tz(tz, Path(meta["original_path"]).name, fid)
+            else:
+                self.audit.write("intake", "manifest_metadata_invalid",
+                                 {"field": "timezone", "value": repr(tz)}, fid)
+        case_name = raw.get("case_name")
+        if case_name is not None:
+            if isinstance(case_name, str) and case_name.strip():
+                if not self.opts.case_name:
+                    self.conn.execute("UPDATE case_info SET value=? WHERE key='case_name'", (case_name,))
+            else:
+                self.audit.write("intake", "manifest_metadata_invalid",
+                                 {"field": "case_name", "value": repr(case_name)}, fid)
+        if raw.get("files") is not None and not isinstance(raw["files"], dict):
+            self.audit.write("intake", "manifest_metadata_invalid",
+                             {"field": "files", "value": repr(raw["files"])[:200]}, fid)
+
+    # ---------------------------------------------------- evidence IDs (citation uniqueness)
+    _RESERVED_EVIDENCE_ID = re.compile(r"^FILE-(\d+)$", re.I)
+
+    def _is_reserved_for_other_file(self, evidence_id: str, fid: int) -> bool:
+        """`FILE-<file_id>` is the fallback citation ID for a file without a manifest ID. A manifest may use its
+        own fallback, but must never take another file's fallback: two files would then share a citation prefix."""
+        match = self._RESERVED_EVIDENCE_ID.match(evidence_id)
+        return bool(match) and int(match.group(1)) != fid
+
+    def _unique_evidence_id(self, base: str, fid: int) -> str:
+        n = 2
+        while True:
+            candidate = f"{base}-{n}"
+            if not self._is_reserved_for_other_file(candidate, fid) and candidate not in self._external_owners:
+                return candidate
+            n += 1
+
+    def _assign_evidence_id(self, fid: int, raw_id) -> tuple[str | None, bool, bool]:
+        """Attach a manifest ID to one file. A second distinct file claiming it gets a deterministic suffix, and the
+        raw manifest row still records the original value. IDs containing the citation delimiter fall back to the
+        file's own `FILE-<id>` prefix instead."""
+        evidence_id = str(raw_id).strip() if raw_id is not None else ""
+        if not evidence_id:
+            return None, False, False
+        if ":" in evidence_id:
+            self.audit.write("intake", "manifest_evidence_id_invalid",
+                             {"requested": evidence_id, "reason": "contains citation delimiter ':'"}, fid)
+            return None, False, True
+        owner = self._external_owners.get(evidence_id)
+        reason = None
+        if owner is not None and owner != fid:
+            reason = "cross_file_duplicate"
+        elif self._is_reserved_for_other_file(evidence_id, fid):
+            reason = "reserved_fallback_namespace"
+        assigned = evidence_id
+        if reason:
+            assigned = self._unique_evidence_id(evidence_id, fid)
+            self.audit.write("intake", "manifest_evidence_id_reassigned",
+                             {"requested": evidence_id, "assigned": assigned, "reason": reason,
+                              "other_file_id": owner if owner != fid else None}, fid)
+        self._external_owners[assigned] = fid
+        return assigned, bool(reason), False
+
+    def _load_csv_manifest(self, fid: int, meta: dict) -> dict:
+        """MANIFEST.csv (path, sha256, evidence_id, custodian, time_basis, ...): verify hashes against what
+        arrived, attach unique evidence IDs, and learn each file's time basis (UTC vs local wall time)."""
+        import csv
+        check = {"matched": 0, "mismatched": [], "listed_but_missing": [], "unhashed": [], "invalid_rows": 0,
+                 "repeated_rows": 0, "evidence_id_renames": 0, "invalid_evidence_ids": 0}
+        try:
+            reader = csv.DictReader(meta["path"].read_text(encoding="utf-8-sig").splitlines())
+            columns = list(reader.fieldnames or [])
+            rows = list(reader)
+        except (OSError, UnicodeError, csv.Error) as exc:
+            self.audit.write("intake", "manifest_unreadable", {"error": str(exc)}, fid)
+            return check
+        if "path" not in columns:
+            self.audit.write("intake", "manifest_missing_columns", {"required": ["path"], "columns": columns}, fid)
+            return check
+        has_hash_column = "sha256" in columns
+        if not has_hash_column:
+            self.audit.write("intake", "manifest_missing_columns", {"required": ["sha256"], "columns": columns}, fid)
         base = str(Path(meta["original_path"]).parent.as_posix())
         base = "" if base == "." else base + "/"
         by_path = {fm["original_path"]: (f, fm) for f, fm in self._file_cache.items()}
-        matched, mismatched, missing, local_zones = 0, [], [], []
-        for row in rows:
-            key = base + row["path"].replace("\\", "/")
+        matched_files: set[int] = set()
+        missing: list[str] = []
+        local_zones: list[str] = []
+        for number, row in enumerate(rows, start=2):
+            path = row.get("path")
+            path = path.strip() if isinstance(path, str) else ""
+            if not path:
+                check["invalid_rows"] += 1
+                self.audit.write("intake", "manifest_row_invalid", {"row": number, "reason": "missing path"}, fid)
+                continue
+            key = base + path.replace("\\", "/")
             hit = by_path.get(key)
             if not hit:
-                missing.append(row["path"])
+                if path not in missing:
+                    missing.append(path)
                 continue
-            f, fm = hit
+            f, _fm = hit
+            if f in self._manifest_seen_rows:
+                check["repeated_rows"] += 1
+                if self._manifest_seen_rows[f] != row:
+                    self.audit.write("intake", "manifest_repeated_row",
+                                     {"row": number, "path": path, "kept": self._manifest_seen_rows[f]}, fid)
+                continue
+            self._manifest_seen_rows[f] = dict(row)
             sha = self.conn.execute("SELECT sha256 FROM evidence_files WHERE file_id=?", (f,)).fetchone()[0]
-            if sha == row["sha256"].lower():
-                matched += 1
+            listed = row.get("sha256")
+            listed = listed.strip().lower() if isinstance(listed, str) else ""
+            if not listed:
+                if path not in check["unhashed"]:
+                    check["unhashed"].append(path)
+                if has_hash_column:
+                    self.audit.write("intake", "manifest_hash_missing", {"row": number, "path": path}, fid)
+            elif listed == sha:
+                matched_files.add(f)
                 self._manifest_match[f] = True
             else:
-                mismatched.append(row["path"])
+                if path not in check["mismatched"]:
+                    check["mismatched"].append(path)
                 self._manifest_match[f] = False
-            self._set_file(f, external_id=row.get("evidence_id") or row.get("id"), manifest_json=json.dumps(row))
-            zone = _zone_from_basis(row.get("time_basis", ""))
+            assigned, renamed, invalid_id = self._assign_evidence_id(f, row.get("evidence_id") or row.get("id"))
+            check["evidence_id_renames"] += int(renamed)
+            check["invalid_evidence_ids"] += int(invalid_id)
+            update = {"manifest_json": json.dumps(row)}
+            if assigned:
+                update["external_id"] = assigned
+            self._set_file(f, **update)
+            basis = row.get("time_basis")
+            zone = _zone_from_basis(basis if isinstance(basis, str) else "")
             if zone == "UTC":
                 self._file_tz[f] = ZoneInfo("UTC")
             elif zone:
                 local_zones.append(zone)
                 self._file_tz[f] = ZoneInfo(zone)
             # a phone/location extraction whose custodian is named in the file name belongs to that person
-            cust = (row.get("custodian") or "").strip()
+            cust = row.get("custodian")
+            cust = cust.strip() if isinstance(cust, str) else ""
             surname = cust.split()[-1].lower() if cust and re.fullmatch(r"[A-Z][a-z]+(?: [A-Z][a-z'\-]+){1,2}", cust) else None
-            if surname and surname in Path(row["path"]).stem.lower():
+            if surname and surname in Path(path).stem.lower():
                 self._owner_hints[f] = (cust, "manifest")
+        check["matched"] = len(matched_files)
+        check["listed_but_missing"] = missing
         if local_zones:
             self._set_case_tz(max(set(local_zones), key=local_zones.count), "MANIFEST.csv time_basis", fid)
-        self.audit.write("intake", "manifest_hashes_checked", {"matched": matched, "mismatched": mismatched,
-                                                               "listed_but_missing": missing}, fid)
+        detail = {"matched": check["matched"], "mismatched": check["mismatched"],
+                  "listed_but_missing": check["listed_but_missing"]}
+        optional = {key: check[key] for key in ("unhashed", "invalid_rows", "repeated_rows", "evidence_id_renames",
+                                                "invalid_evidence_ids") if check[key]}
+        detail.update(optional)
+        self.audit.write("intake", "manifest_hashes_checked", detail, fid)
+        return check
 
     def _process(self, fid: int) -> None:
         meta = self._file_cache[fid]
         path: Path = meta["path"]
-        if Path(meta["original_path"]).name.lower() in MANIFEST_NAMES and self.manifest:
+        if Path(meta["original_path"]).name.lower() in MANIFEST_NAMES:
+            usable, error = self._json_manifest_status.get(fid, (False, "manifest was not read"))
+            notes = (["used for owners, devices and time zone"] if usable
+                     else [f"manifest ignored: {error}"])
             self._set_file(fid, sniffed_format="json", evidence_type="case_manifest", type_confidence=1.0,
-                           type_reason="case manifest supplied with the submission", parse_status="parsed",
-                           parser="manifest", parse_notes=json.dumps(["used for owners, devices and time zone"]))
+                           type_reason="case manifest supplied with the submission",
+                           parse_status="parsed" if usable else "partial",
+                           parser="manifest", parse_notes=json.dumps(notes))
             return
         self.tz = self._file_tz.get(fid, self.case_tz)  # the manifest may say this file is UTC or local time
         try:
@@ -398,9 +543,10 @@ class Ingestor:
         original = self._file_cache[fid]["original_path"]
         files = self.manifest.get("files", {}) if isinstance(self.manifest.get("files"), dict) else {}
         entry = files.get(original) or files.get(original.split("::")[0]) or {}
-        if entry.get("owner"):
-            self._owner_hints[fid] = (entry["owner"], "manifest")
-            return entry["owner"]
+        owner = entry.get("owner") if isinstance(entry, dict) else None
+        if isinstance(owner, str) and owner.strip():
+            self._owner_hints[fid] = (owner, "manifest")
+            return owner
         stem = Path(original.split("::")[-1]).stem.lower()
         tokens = [t for t in re.split(r"[^a-z]+", stem) if t and t not in _GENERIC_NAME_WORDS and len(t) >= 3]
         if len(tokens) == 1:

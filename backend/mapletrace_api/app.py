@@ -371,7 +371,7 @@ def _run_version(job_id: str, case_id: str, version: int, previous: Optional[str
             meta.setdefault("versions", []).append({"version": version, "ingest_dir": str(ingest_dir.relative_to(case_dir)),
                                                     "analysis_dir": str(Path(summary["out_dir"]).resolve().relative_to(case_dir.resolve())),
                                                     "created": _now(), "changes": summary["changes"]})
-            meta["latest"] = len(meta["versions"]) - 1
+            meta["latest"] = history.latest_version_index(meta["versions"])
             _write_json(case_dir / "case.json", meta)
         trace.finish("ready")  # after case.json lists the version, so a client that sees "ready" can load the case
         _job(job_id, status="ready", progress=100, stage="done", message="Analysis ready",
@@ -895,7 +895,7 @@ def _reanalyse(job_id: str, case_id: str, v: dict) -> None:
             meta = _read_json(case_dir / "case.json")
             meta["versions"].append({**v, "analysis_dir": str(Path(summary["out_dir"]).resolve().relative_to(case_dir.resolve())),
                                      "created": _now(), "changes": summary["changes"], "reason": "override"})
-            meta["latest"] = len(meta["versions"]) - 1
+            meta["latest"] = history.latest_version_index(meta["versions"])
             _write_json(case_dir / "case.json", meta)
         _job(job_id, status="ready", progress=100, stage="done", message="Analysis ready",
              summary=_public_summary(summary))

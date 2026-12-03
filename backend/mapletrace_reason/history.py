@@ -92,6 +92,32 @@ def next_version_dir(analysis_root: Path) -> tuple[int, Path]:
         return n, d
 
 
+def version_number(value) -> int:
+    """`3`, `"3"` and `"v3"` all compare as 3; anything else sorts before the first real version."""
+    if isinstance(value, int):
+        return value
+    text = str(value or "").strip()
+    if text[:1].lower() == "v":
+        text = text[1:]
+    try:
+        return int(text)
+    except ValueError:
+        return 0
+
+
+def latest_version_index(versions: list[dict] | None) -> int | None:
+    """Index of the entry the API should serve as latest.
+
+    Entries are appended when an analysis completes, so completion order is not evidence order. Pick the highest
+    evidence version; a re-analysis keeps its evidence version, so the later entry wins that tie. Nothing is removed,
+    which keeps earlier analyses and the override history addressable.
+    """
+    entries = list(versions or [])
+    if not entries:
+        return None
+    return max(range(len(entries)), key=lambda i: (version_number(entries[i].get("version")), i))
+
+
 def load_previous(path: Path | None) -> dict | None:
     if not path:
         return None
