@@ -80,6 +80,12 @@ stop_payload() {
   printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","stop_hook_active":false}' "$2" "$1"
 }
 
+apply_patch_multi_payload() {
+  # $1 = cwd, $2 = session, $3 = patch text with JSON-escaped newlines
+  printf '{"hook_event_name":"PostToolUse","session_id":"%s","cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"%s"},"tool_response":{}}' \
+    "$2" "$1" "$3"
+}
+
 run_hook() {
   # run_hook <cwd> <payload-file> [environment...]
   hook_cwd=$1
@@ -148,6 +154,11 @@ assert_contains() {
 assert_not_contains() {
   grep -Fq -- "$2" "$1" && fail "$3: unexpected '$2' in $(cat "$1")"
   return 0
+}
+assert_count() {
+  # assert_count <file> <needle> <expected> <label>
+  actual=$(grep -oF -- "$2" "$1" | wc -l | tr -d ' ')
+  [ "$actual" -eq "$3" ] || fail "$4: expected $3 '$2', got $actual in $(cat "$1")"
 }
 assert_empty() {
   [ ! -s "$1" ] || fail "$2: expected no output, got $(cat "$1")"
@@ -365,5 +376,74 @@ case $posix_cmd in
   *) fail "POSIX command does not resolve the launcher from the Git root" ;;
 esac
 pass "hook manifests are quote-safe and resolve from the Git root"
+
+# 16. A mixed apply_patch from a root session sends each file to its project.
+set_frontend_config '{"buildPath":"code","detector":{"ignoreRules":["gradient-text"],"ignoreFiles":[],"ignoreValues":[]},"hook":{"enabled":true}}'
+mixed_root='*** Begin Patch\n*** Update File: __hook-root.css\n@@\n }\n*** Update File: frontend/src/components/__hook-test.css\n@@\n }\n*** End Patch'
+apply_patch_multi_payload "$tmp" mixed-root "$mixed_root" > "$tmp/payload"
+run_hook "$tmp" "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '__hook-root.css' "mixed root edit"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "mixed frontend edit"
+assert_count "$tmp/out" '__hook-root.css' 1 "mixed root edit"
+assert_count "$tmp/out" 'src/components/__hook-test.css' 1 "mixed frontend edit"
+assert_count "$tmp/out" '[gradient-text]' 1 "mixed root config"
+assert_count "$tmp/out" '[design-system-font]' 1 "mixed frontend config"
+stop_payload "$tmp" mixed-root > "$tmp/payload"
+run_hook "$tmp" "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '__hook-root.css' "mixed root Stop"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "mixed frontend Stop"
+assert_count "$tmp/out" '__hook-root.css' 1 "mixed root Stop"
+assert_count "$tmp/out" 'src/components/__hook-test.css' 1 "mixed frontend Stop"
+pass "mixed root apply_patch routes both projects once and Stop sees both"
+
+# 17. A frontend-started session can edit a root file with ../.
+set_frontend_config '{"buildPath":"code","detector":{"ignoreRules":["gradient-text"],"ignoreFiles":[],"ignoreValues":[]},"hook":{"enabled":true}}'
+mixed_frontend='*** Begin Patch\n*** Update File: ../__hook-root.css\n@@\n }\n*** Update File: src/components/__hook-test.css\n@@\n }\n*** End Patch'
+apply_patch_multi_payload "$tmp/frontend" mixed-frontend "$mixed_frontend" > "$tmp/payload"
+run_hook "$tmp/frontend" "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '__hook-root.css' "frontend mixed root edit"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "frontend mixed edit"
+assert_count "$tmp/out" '__hook-root.css' 1 "frontend mixed root edit"
+assert_count "$tmp/out" 'src/components/__hook-test.css' 1 "frontend mixed edit"
+assert_count "$tmp/out" '[gradient-text]' 1 "frontend mixed root config"
+assert_count "$tmp/out" '[design-system-font]' 1 "frontend mixed config"
+stop_payload "$tmp/frontend" mixed-frontend > "$tmp/payload"
+run_hook "$tmp/frontend" "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '__hook-root.css' "frontend mixed root Stop"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "frontend mixed Stop"
+assert_count "$tmp/out" '__hook-root.css' 1 "frontend mixed root Stop"
+assert_count "$tmp/out" 'src/components/__hook-test.css' 1 "frontend mixed Stop"
+pass "a frontend session routes ../ root edits and its own files once"
+
+# 18. The same split works below frontend/ with ../../.
+set_frontend_config '{"buildPath":"code","detector":{"ignoreRules":["gradient-text"],"ignoreFiles":[],"ignoreValues":[]},"hook":{"enabled":true}}'
+mixed_nested='*** Begin Patch\n*** Update File: ../../__hook-root.css\n@@\n }\n*** Update File: components/__hook-test.css\n@@\n }\n*** End Patch'
+apply_patch_multi_payload "$tmp/frontend/src" mixed-nested "$mixed_nested" > "$tmp/payload"
+run_hook "$tmp/frontend/src" "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '__hook-root.css' "nested mixed root edit"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "nested mixed edit"
+assert_count "$tmp/out" '__hook-root.css' 1 "nested mixed root edit"
+assert_count "$tmp/out" 'src/components/__hook-test.css' 1 "nested mixed edit"
+stop_payload "$tmp/frontend/src" mixed-nested > "$tmp/payload"
+run_hook "$tmp/frontend/src" "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '__hook-root.css' "nested mixed root Stop"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "nested mixed Stop"
+assert_count "$tmp/out" '__hook-root.css' 1 "nested mixed root Stop"
+assert_count "$tmp/out" 'src/components/__hook-test.css' 1 "nested mixed Stop"
+pass "a nested frontend session routes ../../ root edits and its own files once"
+
+# 19. The real manifest gets the same mixed routing from root and frontend.
+set_frontend_config '{"buildPath":"code","detector":{"ignoreRules":["gradient-text"],"ignoreFiles":[],"ignoreValues":[]},"hook":{"enabled":true}}'
+apply_patch_multi_payload "$tmp" manifest-mixed-root "$mixed_root" > "$tmp/payload"
+run_manifest "$tmp" PostToolUse "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '__hook-root.css' "manifest mixed root"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "manifest mixed frontend"
+assert_count "$tmp/out" 'src/components/__hook-test.css' 1 "manifest mixed frontend"
+apply_patch_multi_payload "$tmp/frontend" manifest-mixed-frontend "$mixed_frontend" > "$tmp/payload"
+run_manifest "$tmp/frontend" PostToolUse "$tmp/payload" > "$tmp/out" 2> "$tmp/err"
+assert_contains "$tmp/out" '__hook-root.css' "manifest mixed root from frontend"
+assert_contains "$tmp/out" 'src/components/__hook-test.css' "manifest mixed frontend from frontend"
+assert_count "$tmp/out" 'src/components/__hook-test.css' 1 "manifest mixed frontend from frontend"
+pass "the real manifest routes mixed apply_patch from root and frontend"
 
 echo "All Codex hook tests passed."

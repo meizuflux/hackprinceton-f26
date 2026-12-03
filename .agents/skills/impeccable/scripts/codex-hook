@@ -41,9 +41,12 @@ frontend_config="$frontend_dir/.impeccable/config.json"
 tmp_base=${TMPDIR:-/tmp}
 payload="$tmp_base/impeccable-codex-hook.$$.json"
 frontend_payload="$tmp_base/impeccable-codex-hook.$$.frontend.json"
+frontend_split="$tmp_base/impeccable-codex-hook.$$.frontend-split.json"
+root_payload="$tmp_base/impeccable-codex-hook.$$.root-payload.json"
+root_payload_tmp="$tmp_base/impeccable-codex-hook.$$.root-payload.tmp"
 root_out="$tmp_base/impeccable-codex-hook.$$.root.out"
 frontend_out="$tmp_base/impeccable-codex-hook.$$.frontend.out"
-cleanup() { rm -f "$payload" "$frontend_payload" "$root_out" "$frontend_out"; }
+cleanup() { rm -f "$payload" "$frontend_payload" "$frontend_split" "$root_payload" "$root_payload_tmp" "$root_out" "$frontend_out"; }
 trap cleanup EXIT HUP INT TERM
 
 cat > "$payload"
@@ -61,13 +64,41 @@ session_id=$(sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
 frontend_session_id=""
 [ -n "$session_id" ] && frontend_session_id="$session_id:frontend"
 
+# Git returns a physical root, while the payload may use a symlinked cwd.
+# Keep the original cwd for engine input and compare only physical paths.
+physical_cwd=$(CDPATH= cd -- "$cwd" 2>/dev/null && pwd -P) || physical_cwd=$cwd
 in_frontend=0
-case "$cwd" in
+case "$physical_cwd" in
   "$frontend_dir"|"$frontend_dir"/*) in_frontend=1 ;;
 esac
 
 has_frontend_root=0
 [ -d "$frontend_dir" ] && [ -f "$frontend_config" ] && has_frontend_root=1
+
+# Escapes for marker matching. pattern_dir goes into grep -E, escaped_frontend
+# into sed with '#' as the delimiter. Both keep paths with spaces or regex
+# metacharacters from widening the match.
+pattern_dir=$(printf '%s' "$frontend_dir" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+escaped_frontend=$(printf '%s' "$frontend_dir" | sed 's/[][\\.^$*+?(){}|&#]/\\&/g')
+
+# A session started inside frontend/ writes paths relative to its own cwd. A
+# repo-root edit walks up one level per directory below the root, so these are
+# the prefixes that reach (or pass) the repository root.
+up_prefix=""
+up_re=""
+if [ "$in_frontend" = 1 ]; then
+  cwd_trimmed=${physical_cwd%/}
+  cwd_rel=${cwd_trimmed#"$root"/}
+  rest=$cwd_rel
+  while [ -n "$rest" ]; do
+    up_prefix="${up_prefix}../"
+    case $rest in
+      */*) rest=${rest#*/} ;;
+      *) rest="" ;;
+    esac
+  done
+  up_re=$(printf '%s' "$up_prefix" | sed 's/\./\\./g')
+fi
 
 # True when this PostToolUse payload names a file under frontend/. Match the
 # exact path shape, not a bare "frontend" substring, so a root file such as
@@ -85,27 +116,115 @@ payload_names_frontend() {
     "$payload"
 }
 
+# Mark a patch marker so the engine no longer sees it as a file it should
+# scan. The marker keeps its JSON text; only the keyword changes.
+mark_all_markers() {
+  sed \
+    -e 's#\*\*\* Add File: #*** Add File@@: #g' \
+    -e 's#\*\*\* Update File: #*** Update File@@: #g' \
+    -e 's#\*\*\* Delete File: #*** Delete File@@: #g' \
+    -e 's#\*\*\* Move to: #*** Move to@@: #g'
+}
+
+# Mark only frontend paths, for the root engine's copy of a mixed patch.
+mark_frontend_markers() {
+  sed \
+    -e 's#\*\*\* Add File: \./frontend/#*** Add File@@: ./frontend/#g' \
+    -e 's#\*\*\* Add File: frontend/#*** Add File@@: frontend/#g' \
+    -e 's#\*\*\* Add File: '"$escaped_frontend"'/#*** Add File@@: '"$escaped_frontend"'/#g' \
+    -e 's#\*\*\* Update File: \./frontend/#*** Update File@@: ./frontend/#g' \
+    -e 's#\*\*\* Update File: frontend/#*** Update File@@: frontend/#g' \
+    -e 's#\*\*\* Update File: '"$escaped_frontend"'/#*** Update File@@: '"$escaped_frontend"'/#g' \
+    -e 's#\*\*\* Delete File: \./frontend/#*** Delete File@@: ./frontend/#g' \
+    -e 's#\*\*\* Delete File: frontend/#*** Delete File@@: frontend/#g' \
+    -e 's#\*\*\* Delete File: '"$escaped_frontend"'/#*** Delete File@@: '"$escaped_frontend"'/#g' \
+    -e 's#\*\*\* Move to: \./frontend/#*** Move to@@: ./frontend/#g' \
+    -e 's#\*\*\* Move to: frontend/#*** Move to@@: frontend/#g' \
+    -e 's#\*\*\* Move to: '"$escaped_frontend"'/#*** Move to@@: '"$escaped_frontend"'/#g'
+}
+
+# Undo mark_all_markers for frontend paths, leaving non-frontend markers
+# hidden from the frontend engine.
+unmark_frontend_markers() {
+  sed \
+    -e 's#\*\*\* Add File@@: \./frontend/#*** Add File: ./frontend/#g' \
+    -e 's#\*\*\* Add File@@: frontend/#*** Add File: frontend/#g' \
+    -e 's#\*\*\* Add File@@: '"$escaped_frontend"'/#*** Add File: '"$escaped_frontend"'/#g' \
+    -e 's#\*\*\* Update File@@: \./frontend/#*** Update File: ./frontend/#g' \
+    -e 's#\*\*\* Update File@@: frontend/#*** Update File: frontend/#g' \
+    -e 's#\*\*\* Update File@@: '"$escaped_frontend"'/#*** Update File: '"$escaped_frontend"'/#g' \
+    -e 's#\*\*\* Delete File@@: \./frontend/#*** Delete File: ./frontend/#g' \
+    -e 's#\*\*\* Delete File@@: frontend/#*** Delete File: frontend/#g' \
+    -e 's#\*\*\* Delete File@@: '"$escaped_frontend"'/#*** Delete File: '"$escaped_frontend"'/#g' \
+    -e 's#\*\*\* Move to@@: \./frontend/#*** Move to: ./frontend/#g' \
+    -e 's#\*\*\* Move to@@: frontend/#*** Move to: frontend/#g' \
+    -e 's#\*\*\* Move to@@: '"$escaped_frontend"'/#*** Move to: '"$escaped_frontend"'/#g'
+}
+
+# Mark paths that walk up to the repository root, for the frontend engine's
+# copy of a patch made in a frontend-started session.
+mark_up_markers() {
+  sed \
+    -e 's#\*\*\* Add File: '"$up_re"'#*** Add File@@: '"$up_re"'#g' \
+    -e 's#\*\*\* Update File: '"$up_re"'#*** Update File@@: '"$up_re"'#g' \
+    -e 's#\*\*\* Delete File: '"$up_re"'#*** Delete File@@: '"$up_re"'#g' \
+    -e 's#\*\*\* Move to: '"$up_re"'#*** Move to@@: '"$up_re"'#g'
+}
+
+# Keep only paths that walk up to the repository root, stripping the walk.
+# Paths that walk back into frontend/ are hidden again just below.
+unmark_up_markers() {
+  sed \
+    -e 's#\*\*\* Add File@@: '"$up_re"'#*** Add File: #g' \
+    -e 's#\*\*\* Update File@@: '"$up_re"'#*** Update File: #g' \
+    -e 's#\*\*\* Delete File@@: '"$up_re"'#*** Delete File: #g' \
+    -e 's#\*\*\* Move to@@: '"$up_re"'#*** Move to: #g'
+}
+
+rewrite_cwd() {
+  # rewrite_cwd <input> <output> <new-cwd>
+  escaped_old=$(printf '%s' "$cwd" | sed 's/[][\\.^$*+?(){}|&#]/\\&/g')
+  escaped_new=$(printf '%s' "$3" | sed 's/[][\\.^$*+?(){}|&#]/\\&/g')
+  sed -e 's#"cwd"[[:space:]]*:[[:space:]]*"'"$escaped_old"'"#"cwd":"'"$escaped_new"'"#' "$1" > "$2"
+}
+
+payload_is_mixed() {
+  # A payload is mixed when it names at least one frontend file and at least
+  # one file outside frontend/ (apply_patch marker lines only).
+  marker_total=$(grep -Eo '\*\*\* (Add|Update|Delete) File: [^\\]*|\*\*\* Move to: [^\\]*' "$payload" 2>/dev/null | wc -l | tr -d ' ')
+  marker_frontend=$(grep -Eo '\*\*\* (Add|Update|Delete) File: ((\./)?frontend/|'"$pattern_dir"'/)[^\\]*|\*\*\* Move to: ((\./)?frontend/|'"$pattern_dir"'/)[^\\]*' "$payload" 2>/dev/null | wc -l | tr -d ' ')
+  [ "$marker_total" -gt 0 ] && [ "$marker_frontend" -gt 0 ] && [ "$marker_frontend" -lt "$marker_total" ]
+}
+
+payload_has_up_markers() {
+  [ -n "$up_re" ] || return 1
+  grep -Eq '\*\*\* (Add|Update|Delete) File: '"$up_re"'|\*\*\* Move to: '"$up_re" "$payload"
+}
+
 # Copy the payload for the frontend engine. Sessions rooted at the repository
 # send frontend/src/...; that project sees src/... because its config and
 # DESIGN.md live under frontend/.
 rewrite_for_frontend() {
-  escaped_cwd=$(printf '%s' "$cwd" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
-  escaped_frontend=$(printf '%s' "$frontend_dir" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
-  escaped_session=$(printf '%s' "$session_id" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
+  # rewrite_for_frontend [input] [output]
+  input=${1:-$payload}
+  output=${2:-$frontend_payload}
+  sed_cwd=$(printf '%s' "$cwd" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
+  sed_frontend=$(printf '%s' "$frontend_dir" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
+  sed_session=$(printf '%s' "$session_id" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
   session_rewrite=""
   if [ -n "$session_id" ]; then
-    session_rewrite='s#"session_id"[[:space:]]*:[[:space:]]*"'"$escaped_session"'"#"session_id":"'"$frontend_session_id"'"#'
+    session_rewrite='s#"session_id"[[:space:]]*:[[:space:]]*"'"$sed_session"'"#"session_id":"'"$frontend_session_id"'"#'
   fi
   if [ "$in_frontend" = 1 ]; then
     # The session cwd may be frontend/ or a directory below it, and Codex
     # paths are relative to that cwd. Keep them as sent; the engine resolves
     # the frontend config, DESIGN.md and cache from the project root and
     # normalizes the paths it reports.
-    sed -e "$session_rewrite" "$payload" > "$frontend_payload"
+    sed -e "$session_rewrite" "$input" > "$output"
   else
     sed \
       -e "$session_rewrite" \
-      -e 's#"cwd"[[:space:]]*:[[:space:]]*"'"$escaped_cwd"'"#"cwd":"'"$escaped_frontend"'"#' \
+      -e 's#"cwd"[[:space:]]*:[[:space:]]*"'"$sed_cwd"'"#"cwd":"'"$sed_frontend"'"#' \
       -e 's#"file_path"[[:space:]]*:[[:space:]]*"\./frontend/#"file_path":"#g' \
       -e 's#"file_path"[[:space:]]*:[[:space:]]*"frontend/#"file_path":"#g' \
       -e 's#"path"[[:space:]]*:[[:space:]]*"\./frontend/#"path":"#g' \
@@ -120,7 +239,7 @@ rewrite_for_frontend() {
       -e 's#\*\*\* Delete File: frontend/#*** Delete File: #g' \
       -e 's#\*\*\* Move to: \./frontend/#*** Move to: #g' \
       -e 's#\*\*\* Move to: frontend/#*** Move to: #g' \
-      "$payload" > "$frontend_payload"
+      "$input" > "$output"
   fi
 }
 
@@ -165,14 +284,51 @@ case "$event" in
   PostToolUse)
     if payload_names_frontend; then
       if [ "$has_frontend_root" = 1 ]; then
-        rewrite_for_frontend
         if [ "$in_frontend" = 1 ]; then
-          run_engine "$frontend_payload" "$cwd" "$frontend_out"
+          # A frontend-started session can also edit a repository-root file by
+          # walking up with ../. Route those paths to the root engine, with the
+          # walk stripped, and keep frontend paths in their own project.
+          if payload_has_up_markers; then
+            mark_all_markers < "$payload" | unmark_up_markers | mark_frontend_markers > "$root_payload"
+            rewrite_cwd "$root_payload" "$root_payload_tmp" "$root"
+            mv "$root_payload_tmp" "$root_payload"
+            mark_up_markers < "$payload" > "$frontend_split"
+            rewrite_for_frontend "$frontend_split" "$frontend_payload"
+            run_engine "$root_payload" "$root" "$root_out"
+            root_status=$engine_status
+            run_engine "$frontend_payload" "$cwd" "$frontend_out"
+            frontend_status=$engine_status
+            notice_missing_engine "$root_status"
+            notice_missing_engine "$frontend_status"
+            emit_outputs "$event" "$root_out" "$frontend_out"
+          else
+            rewrite_for_frontend
+            run_engine "$frontend_payload" "$cwd" "$frontend_out"
+            notice_missing_engine "$engine_status"
+            cat "$frontend_out"
+          fi
         else
-          run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+          # A root session can touch both projects in one apply_patch. Give
+          # each engine only its own files so a frontend path is never scanned
+          # with root config (and reported twice).
+          if payload_is_mixed; then
+            mark_frontend_markers < "$payload" > "$root_payload"
+            mark_all_markers < "$payload" | unmark_frontend_markers > "$frontend_split"
+            rewrite_for_frontend "$frontend_split" "$frontend_payload"
+            run_engine "$root_payload" "$cwd" "$root_out"
+            root_status=$engine_status
+            run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+            frontend_status=$engine_status
+            notice_missing_engine "$root_status"
+            notice_missing_engine "$frontend_status"
+            emit_outputs "$event" "$root_out" "$frontend_out"
+          else
+            rewrite_for_frontend
+            run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+            notice_missing_engine "$engine_status"
+            cat "$frontend_out"
+          fi
         fi
-        notice_missing_engine "$engine_status"
-        cat "$frontend_out"
       else
         run_engine "$payload" "$cwd" "$root_out"
         notice_missing_engine "$engine_status"
@@ -186,10 +342,17 @@ case "$event" in
     ;;
   Stop)
     if [ "$in_frontend" = 1 ] && [ "$has_frontend_root" = 1 ]; then
+      # PostToolUse may have recorded root files under the plain session id;
+      # run both projects at Stop so either cache is discovered.
+      rewrite_cwd "$payload" "$root_payload" "$root"
+      run_engine "$root_payload" "$root" "$root_out"
+      root_status=$engine_status
       rewrite_for_frontend
       run_engine "$frontend_payload" "$cwd" "$frontend_out"
-      notice_missing_engine "$engine_status"
-      cat "$frontend_out"
+      frontend_status=$engine_status
+      notice_missing_engine "$root_status"
+      notice_missing_engine "$frontend_status"
+      emit_outputs "$event" "$root_out" "$frontend_out"
     elif [ "$has_frontend_root" != 1 ]; then
       run_engine "$payload" "$cwd" "$root_out"
       notice_missing_engine "$engine_status"
