@@ -9,6 +9,7 @@ to these fields.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 
 from . import labels as labels_mod, media as media_mod
 from .analytics import case_tz
@@ -237,25 +238,38 @@ def build_board(case, ctx, R, verdicts, timeline, changes, overrides, extras) ->
 
 
 STORY_MAX = 12
+# One slot is kept for a cited ML lead joined to the story, so the opening view still shows the board's analysis
+# after the replay hands over. It selects an existing node only; signals remain leads and never become findings.
+STORY_LEAD_SLOTS = 1
 SEVERITY = {"high": 0, "medium": 1, "low": 2}
 
 
 def _story(R, nodes: dict, edges: dict, gap_nodes: dict) -> dict | None:
-    """The opening view: the leading key event, the cards directly around it and the cards behind the top open
-    questions, plus one headline finding. A selection of existing board nodes only; it adds no facts."""
+    """The opening view: the leading key event, the cards directly around it, the cards behind the top open
+    questions and one linked ML lead, plus one headline finding. A selection of existing board nodes only; it adds
+    no facts."""
     episodes = sorted(R.get("episode"), key=lambda e: -e.score)
     center = next((f"ev-{e.key}" for e in episodes if f"ev-{e.key}" in nodes), None)
     if center is None:
         return None
+    nearby = list(dict.fromkeys(
+        e["target"] if e["source"] == center else e["source"]
+        for e in edges.values()
+        if center in (e["source"], e["target"]) and e.get("stage") != "media_links"  # media stays one click away
+    ))
+    nearby = [nid for nid in nearby if nid in nodes and nid != center]
+    lead = _story_ml_lead(R, nodes, edges, [center, *nearby])
     ids = [center]
 
-    def add(nid):
-        if nid in nodes and nid not in ids and len(ids) < STORY_MAX:
+    def add(nid, limit=STORY_MAX):
+        if nid in nodes and nid not in ids and len(ids) < limit:
             ids.append(nid)
 
-    for e in edges.values():
-        if center in (e["source"], e["target"]) and e.get("stage") != "media_links":  # media stays one click away
-            add(e["target"] if e["source"] == center else e["source"])
+    # The lead's slot is reserved before the crowd of neighbours and gap cards, so it cannot be squeezed out.
+    for nid in nearby:
+        add(nid, STORY_MAX - (STORY_LEAD_SLOTS if lead else 0))
+    if lead:
+        add(lead)
     for g in sorted(R.get("gap"), key=lambda g: -g.score)[:2]:
         for nid in gap_nodes.get(g.id, []):
             add(nid)
@@ -265,9 +279,31 @@ def _story(R, nodes: dict, edges: dict, gap_nodes: dict) -> dict | None:
     headline = ({"kind": "contradiction", "id": contradictions[0].id} if contradictions else
                 {"kind": "gap", "id": gaps[0].id} if gaps else
                 {"kind": "insight", "id": insights[0].id} if insights else None)
-    return {"centerId": center, "nodeIds": ids, "headline": headline,
-            "reason": "The leading key event, the records directly around it and the cards the top open questions "
-                      "concern."}
+    reason = ("The leading key event, the records directly around it and the cards the top open questions concern"
+              + (", with a cited ML lead." if lead else "."))
+    return {"centerId": center, "nodeIds": ids, "headline": headline, "reason": reason}
+
+
+def _story_ml_lead(R, nodes: dict, edges: dict, story_ids: Iterable[str]) -> str | None:
+    """The highest-scoring ML lead card joined to a card the story already shows; None when there is none.
+    Identity-cluster signals are drawn as threads between people, not as lead cards. Ties break on the stable key,
+    so the same case.db always chooses the same lead."""
+    story = set(story_ids)
+    best: tuple[tuple[float, str], str] | None = None
+    for signal in R.get("signal"):
+        if signal.data.get("signal_type") == "identity_cluster":
+            continue
+        nid = f"sig-{signal.key}"
+        if nid not in nodes or nodes[nid].get("origin") != "ml":
+            continue
+        linked = any((e["source"] == nid and e["target"] in story) or
+                     (e["target"] == nid and e["source"] in story) for e in edges.values())
+        if not linked:
+            continue
+        rank = (-signal.score, signal.key)
+        if best is None or rank < best[0]:
+            best = (rank, nid)
+    return best[1] if best else None
 
 
 def _cite_from_edges(nodes: dict, edges: dict) -> None:

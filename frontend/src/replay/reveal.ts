@@ -13,6 +13,8 @@ interface Provenance {
   origin?: Origin;
   stage?: string;
   evidenceIds?: string[];
+  /** Analysis item the card stands for (`ML-05`), when its node id differs. */
+  itemId?: string;
 }
 
 export function itemRevealed(
@@ -36,7 +38,9 @@ export function itemRevealed(
     )
       return true;
   }
-  if (origin === "ml" && item.id && progress.signalIds.has(item.id))
+  // ML cards carry a `sig-<key>` node id; their trace event names the analysis item (`ML-05`).
+  const signalId = item.itemId ?? item.id;
+  if (origin === "ml" && signalId && progress.signalIds.has(signalId))
     return true;
   const stage = item.stage ?? defaultStage;
   return stage ? progress.stagesFinished.has(stage) : true;

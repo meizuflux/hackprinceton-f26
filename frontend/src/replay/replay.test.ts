@@ -148,6 +148,22 @@ describe("reveal", () => {
     expect(shown.nodes.map((n) => n.id)).toContain("n3");
     expect(shown.insights.map((i) => i.id)).toEqual(["i1"]);
   });
+  it("reveals an ML lead on its own signal event by its analysis item id", () => {
+    const lead = {
+      id: "sig-x",
+      itemId: "ML-05",
+      origin: "ml" as const,
+      stage: "ml_signals",
+    };
+    const before = summarize([ev(0, "run_started", "ml")]);
+    expect(itemRevealed(lead, before)).toBe(false);
+    const after = summarize([
+      ev(0, "run_started", "ml"),
+      ev(10, "ml_signal", "ml", { id: "ML-05", title: "t" }),
+    ]);
+    expect(itemRevealed(lead, after)).toBe(true);
+    expect(itemRevealed({ ...lead, itemId: "ML-06" }, after)).toBe(false);
+  });
   it("shows everything when the run finished or provenance is missing", () => {
     expect(revealCase(data, summarize(events))).toBe(data);
     expect(itemRevealed({}, summarize([]))).toBe(true);
