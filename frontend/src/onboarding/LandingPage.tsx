@@ -1,4 +1,4 @@
-import { ArrowRight, Lock } from "lucide-react";
+import { AlertTriangle, ArrowRight, Lock } from "lucide-react";
 import { api } from "../api/client";
 import type { CaseData } from "../api/types";
 import { BrandMark } from "../components/BrandMark";
@@ -11,6 +11,7 @@ interface LandingPageProps {
   navigate: Navigate;
   onDemo?: () => void;
   opening?: boolean;
+  error?: string;
   caseData?: CaseData;
 }
 
@@ -76,6 +77,7 @@ export function LandingPage({
   navigate,
   onDemo,
   opening,
+  error,
   caseData,
 }: LandingPageProps) {
   const demoButtonLabel = opening
@@ -136,6 +138,21 @@ export function LandingPage({
           </div>
         </div>
       </header>
+
+      {error && (
+        <div className="landing-demo-alert" role="alert">
+          <AlertTriangle size={17} aria-hidden="true" />
+          <p>{error}</p>
+          <button
+            type="button"
+            className="button button-secondary landing-demo-alert-retry"
+            onClick={handleOpenCase}
+            disabled={opening}
+          >
+            Try again
+          </button>
+        </div>
+      )}
 
       <main className="landing-main">
         <section className="landing-hero-section">
@@ -531,6 +548,7 @@ export function LandingPage({
               type="button"
               className="footer-link-btn"
               onClick={handleOpenCase}
+              disabled={opening}
             >
               Demo case
             </button>

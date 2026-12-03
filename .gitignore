@@ -35,6 +35,7 @@ cases/*/truth/
 
 # Local git worktrees
 .worktrees/
+/.worktree/
 
 # Backend run outputs and generated sample data
 backend/runs/

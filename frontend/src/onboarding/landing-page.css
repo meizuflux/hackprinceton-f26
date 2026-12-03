@@ -90,6 +90,45 @@
   font-size: 13px;
 }
 
+/* ── Demo failure alert ─────────────────────────────────────────── */
+/* Fixed so it stays visible whichever demo trigger failed, including the footer. */
+.landing-demo-alert {
+  position: fixed;
+  right: clamp(16px, 4vw, 40px);
+  bottom: clamp(16px, 4vw, 32px);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 12px 14px 12px 16px;
+  background: var(--glass-fill), #1c232d;
+  border: 1px solid #6d4a47;
+  border-radius: 8px;
+  box-shadow: 0 18px 40px #03070c99;
+}
+
+.landing-demo-alert > svg {
+  flex-shrink: 0;
+  color: #f1b2a1;
+}
+
+.landing-demo-alert p {
+  margin: 0;
+  color: #f1c7bb;
+  font-size: 13px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.landing-demo-alert-retry {
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
 /* ── Shared section structure ───────────────────────────────────── */
 .landing-main {
   max-width: 1360px;
@@ -1000,6 +1039,17 @@
     flex-direction: column;
     align-items: stretch;
     align-self: stretch;
+  }
+  .landing-demo-alert {
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+    width: auto;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .landing-demo-alert p {
+    flex: 1 1 200px;
   }
 }
 
