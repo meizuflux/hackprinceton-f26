@@ -115,6 +115,39 @@ describe("HTTP case adapter", () => {
     });
   });
 
+  it("maps a successful but unreadable body to a friendly ApiError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html>not json", { status: 200 })),
+    );
+    const error = await api.getCase("k-1").catch((e: unknown) => e);
+    expect(isApiError(error, "invalid_response")).toBe(true);
+    expect((error as ApiError).status).toBe(200);
+    expect((error as ApiError).message).toContain("could not read");
+  });
+
+  it("preserves an abort while reading a successful response", async () => {
+    const abort = new DOMException("Aborted", "AbortError");
+    const response = new Response("{}", { status: 200 });
+    vi.spyOn(response, "json").mockRejectedValue(abort);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response),
+    );
+    await expect(api.getCase("k-1")).rejects.toBe(abort);
+  });
+
+  it("preserves an abort before a response arrives", async () => {
+    const abort = new DOMException("Aborted", "AbortError");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw abort;
+      }),
+    );
+    await expect(api.getCase("k-1")).rejects.toBe(abort);
+  });
+
   it("opens the prepared demo case", async () => {
     const fetchMock = vi.fn(async () => json({ caseId: "kestrel-demo" }));
     vi.stubGlobal("fetch", fetchMock);

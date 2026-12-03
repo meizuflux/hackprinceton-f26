@@ -30,9 +30,30 @@ export function isApiError(error: unknown, code?: string): error is ApiError {
   );
 }
 
+/**
+ * Read a JSON body without hiding a cancelled request. A response that is not
+ * valid JSON resolves to `undefined`, so a successful request can report a
+ * friendly error instead of leaking a parser exception to the UI.
+ */
+async function readJsonBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      throw error;
+    return undefined;
+  }
+}
+
 /** Read the backend error body, falling back to FastAPI's `detail`. */
 export async function readApiError(response: Response): Promise<ApiError> {
-  const body = await response.json().catch(() => null);
+  const body = (await readJsonBody(response)) as
+    | {
+        error?: { code?: unknown; message?: unknown };
+        detail?: unknown;
+      }
+    | null
+    | undefined;
   const code =
     typeof body?.error?.code === "string" ? body.error.code : "http_error";
   const message =
@@ -52,11 +73,21 @@ export function createHttpApi(baseUrl: string): CaseApi {
     let response: Response;
     try {
       response = await fetch(`${base}${path}`, init);
-    } catch {
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError")
+        throw error;
       throw new ApiError(0, "unreachable", "The case service is unreachable.");
     }
     if (!response.ok) throw await readApiError(response);
-    return response.json() as Promise<T>;
+    const body = await readJsonBody(response);
+    if (body === undefined) {
+      throw new ApiError(
+        response.status,
+        "invalid_response",
+        "The case service returned a response the app could not read. Try again.",
+      );
+    }
+    return body as T;
   }
 
   return {
