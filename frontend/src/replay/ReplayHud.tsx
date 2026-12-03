@@ -67,11 +67,13 @@ export function ReplayHud({ replay }: { replay: ReplayState }) {
   useEffect(() => {
     window.dispatchEvent(new Event(RUN_PANEL_EVENT));
   }, [open]);
-  const title = live
-    ? "Live run"
-    : replay.finished
-      ? "Run summary"
-      : "Replay of recorded run";
+  const title = replay.failed
+    ? "Run failed"
+    : live
+      ? "Live run"
+      : replay.finished
+        ? "Run summary"
+        : "Replay of recorded run";
 
   // Collapse to the summary chip once the run is over, whether it was watched or opened after it finished.
   const [wasFinished, setWasFinished] = useState(replay.finished);
@@ -84,7 +86,9 @@ export function ReplayHud({ replay }: { replay: ReplayState }) {
     }
   }
 
-  const summary = `${formatCost(p.costUsd)} · ${formatDuration(replay.endMs)}`;
+  const summary = replay.failed
+    ? "run failed"
+    : `${formatCost(p.costUsd)} · ${formatDuration(replay.endMs)}`;
   if (!open) {
     return (
       <button
@@ -98,7 +102,7 @@ export function ReplayHud({ replay }: { replay: ReplayState }) {
         }}
       >
         <Activity size={14} aria-hidden="true" />
-        <span>{replay.finished ? "Run summary" : title}</span>
+        <span>{title}</span>
         <strong>{summary}</strong>
       </button>
     );
@@ -145,6 +149,17 @@ export function ReplayHud({ replay }: { replay: ReplayState }) {
           <ChevronDown size={16} aria-hidden="true" />
         </button>
       </header>
+
+      {replay.failed && (
+        <div className="replay-failure" role="alert">
+          <strong>Analysis failed</strong>
+          <p>
+            {replay.failureMessage ??
+              "The latest analysis failed before it finished. Any board shown is from the last published run; the event feed below is partial."}
+          </p>
+          <a href="/projects">Back to projects</a>
+        </div>
+      )}
 
       {live ? (
         <p className="replay-clock">

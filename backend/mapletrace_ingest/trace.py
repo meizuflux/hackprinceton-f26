@@ -44,7 +44,7 @@ class TraceWriter:
         if self.path.exists():            # a later run on the same ingest version (for example re-analysis) continues it
             self._seq = sum(1 for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip())
         self._phase: tuple[str, str, float] | None = None   # (phase, label, started tMs)
-        self.totals = {"llmCalls": 0, "toolCalls": 0, "costUsd": 0.0}
+        self.totals = {"llmCalls": 0, "toolCalls": 0, "costUsd": 0.0, "unpricedCalls": 0}
         self.replayed = self.estimated = 0
         self.finished = False
 
@@ -99,6 +99,8 @@ class TraceWriter:
         with self._lock:
             self.totals["llmCalls"] += 1
             self.totals["costUsd"] += stats["costUsd"]
+            if stats.get("costSource") == "unpriced":
+                self.totals["unpricedCalls"] += 1
             if replayed:
                 self.replayed += 1
                 self.estimated += stats["durationSource"] == "estimated"

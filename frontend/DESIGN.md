@@ -189,7 +189,7 @@ The palette moves between cool ink neutrals, glassy blue accents, warm evidence 
 - **Evidence Paper `--paper` #e8e4d5:** the backing of source excerpts in the inspector. The board canvas is `#eee8de` over the paper texture, and cards fill with `#faf8f1` washed by their type tint.
 - **Text `--text` #e6ecf2** and **Muted `--muted` #a3b2c2** (8.5:1 on the workspace).
 
-`--green` remains a legacy alias of `--brand` (still read by about 30 rules) so unmigrated rules stay on-brand; new code uses the `--brand-*` tokens, and focus outlines always use `--focus-ring`, never `--green`.
+All UI rules use the `--brand-*` tokens, and focus outlines always use `--focus-ring` (the legacy `--green` alias has been removed).
 
 **The Evidence-State Rule.** Use blue for interaction, selection and focus, and amber for questions; keep observed records legible on paper-toned cards. Semantic status colors (recorded or leading green, asserted or disproven red) stay distinct from the brand blue.
 

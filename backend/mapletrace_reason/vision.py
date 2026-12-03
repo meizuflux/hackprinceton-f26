@@ -207,7 +207,7 @@ def run(case, cfg: dict, trace=None, audit=None) -> tuple[dict, dict]:
             log(m, t, key, row["result"])
             if trace:
                 stats = call_stats(SimpleNamespace(usage_metadata=row.get("usage") or {}), row.get("latency_ms"),
-                                   None if replayed else "live")
+                                   None if replayed else "live", model=model)
                 if replayed:
                     start, end = trace.replayed_call(stats["durationMs"])
                     trace.llm_call("media_vision", model, stats, True, end, start)

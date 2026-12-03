@@ -28,7 +28,8 @@
 </p>
 
 > [!NOTE]
-> MapleTrace is a HackPrinceton Fall 2026 prototype. The live site is a public, read-only demo of the fictional Kestrel case: no accounts or sign-in, and the UI offers no uploads.
+> MapleTrace is a HackPrinceton Fall 2026 prototype. All case data is fictional. The live site is a public, read-only replay of the Kestrel case: there are no accounts or sign-in, and uploads, billed model requests, investigator overrides and the API docs are off. The demo, its recorded answers and the case evidence stay readable; see [the deployment notes](scripts/README.md).
+
 
 <img src=".github/assets/landing-hero.png" alt="The MapleTrace landing page: Evidence, connected. Reasoning, defensible, with the Explore the demo case button and an example contradiction between a statement and a badge record." width="100%">
 
@@ -64,7 +65,7 @@ flowchart LR
     ingest["Ingest<br/>safe extraction, SHA-256,<br/>manifest check, parsers"] --> db[("case.db<br/>records with locators,<br/>UTC times, entities")]
     db --> ml["Classical ML signals<br/>DBSCAN, IsolationForest,<br/>TF-IDF + logistic regression,<br/>agglomerative clustering"]
     db --> rules["Rules<br/>findings, key events, timeline,<br/>claims, contradictions,<br/>explanations, gaps, next steps"]
-    rules --> agent["AI investigator (optional)<br/>deepagents + Claude,<br/>read-only tools, cited insights"]
+    rules --> agent["AI investigator (optional)<br/>deepagents + LLM,<br/>read-only tools, cited insights"]
     ml -.->|leads only| agent
     agent --> verify["Verification<br/>citations resolve,<br/>hashes match"]
     rules --> verify
@@ -112,7 +113,7 @@ Deterministic stages that need no API key and finish in seconds:
 
 ### 4. AI investigator (optional, `--llm`)
 
-A [deepagents](https://github.com/langchain-ai/deepagents) agent on Claude (`claude-sonnet-5-5` by default) explores the analysis through read-only tools (`search_records`, `get_record`, `list_explanations`, `list_open_questions`, `list_ml_signals`) in an in-memory sandbox with no file system or shell. It can write only through two guarded tools: `record_insight` rejects insights without valid record IDs and caps confidence by the number of independent sources, and `answer_question` can mark a gap partially resolved but never resolved. A verifier subagent checks citations. Claude also extracts claims from statements and describes photos and video frames; image descriptions are labelled as inferred and stay on the media cards.
+A [deepagents](https://github.com/langchain-ai/deepagents) agent (`anthropic:claude-sonnet-5-5` by default; configurable per role in `backend/mapletrace_reason/models.py`) explores the analysis through read-only tools (`search_records`, `get_record`, `list_explanations`, `list_open_questions`, `list_ml_signals`) in an in-memory sandbox with no file system or shell. It can write only through two guarded tools: `record_insight` rejects insights without valid record IDs and caps confidence by the number of independent sources, and `answer_question` can mark a gap partially resolved but never resolved. A verifier subagent checks citations. The configured LLM also extracts claims from statements and describes photos and video frames; image descriptions are labelled as inferred and stay on the media cards.
 
 Model responses are recorded per archive hash in `backend/llm_cache/` and committed, so uploading the Kestrel ZIP replays the agent for free and without a key. The same applies to the case chat's suggested questions.
 
@@ -155,7 +156,7 @@ The demo case is a corporate theft, but nothing in the pipeline is specific to p
 | API | FastAPI, Uvicorn |
 | Ingestion | Python 3.12 (3.11+), SQLite, Pillow, hachoir, pypdf, python-docx, defusedxml, python-dateutil |
 | Classical ML | NumPy, scikit-learn |
-| AI layer | LangChain deepagents, `langchain-anthropic`, Claude (`claude-sonnet-5-5`) |
+| AI layer | LangChain deepagents, `init_chat_model` (`langchain-anthropic`, `langchain-google-genai`; default `anthropic:claude-sonnet-5-5`) |
 | Case data | A deterministic Python generator (uv, PEP 723) that builds the fictional Kestrel case byte for byte |
 | Deployment | Docker Compose with Caddy (automatic HTTPS) on a Vultr VM, with daily backups to object storage |
 
@@ -192,7 +193,7 @@ make backend-install     # uv sync: backend/.venv from backend/uv.lock
 make dev                 # API on 127.0.0.1:8000 and Vite on 127.0.0.1:5173
 ```
 
-Open [localhost:5173](http://localhost:5173) and press **Explore demo case**. It opens the prepared Kestrel case instantly from a committed snapshot (`POST /demo`), including its recorded LLM results, with no API key. **Upload case ZIP** runs real analysis on a new archive; uploading `cases/kestrel/kestrel_case_upload.zip` replays the recorded LLM responses. `make backend-seed-kestrel` uploads Kestrel from the command line. Set `ANTHROPIC_API_KEY` only for new LLM analyses and free-typed chat questions.
+Open [localhost:5173](http://localhost:5173) and press **Explore demo case**. It opens the prepared Kestrel case instantly from a committed snapshot (`POST /demo`), including its recorded LLM results, with no API key. ZIP uploads are switched off in the UI for the demo (`UPLOADS_ENABLED` in `frontend/src/config.ts`); to ingest Kestrel from the command line, run `make backend-seed-kestrel`, which replays the recorded LLM responses. Set `ANTHROPIC_API_KEY` (or the configured provider's key; see `backend/README.md`) only for new LLM analyses and free-typed chat questions.
 
 `make help` lists every target. The main checks:
 
@@ -203,7 +204,7 @@ make backend-test        # pytest, including a full Kestrel ingestion
 make data-verify         # rebuild the case and check every file hash
 ```
 
-ZIP and binary output is platform-dependent: the committed archive was built on Windows, and ZIP metadata, Pillow and ffmpeg differ per platform (see [generator/EVALUATION.md](generator/EVALUATION.md), P1 item 1). A `make data-verify` hash mismatch on another machine may therefore be platform drift rather than corruption.
+Text, CSV and JSON output is byte-stable, while ZIP, JPEG and MP4 bytes depend on the host and ffmpeg build. A `make data-verify` hash mismatch on another machine can therefore be platform drift rather than corruption; see [generator/EVALUATION.md](generator/EVALUATION.md) (P1 item 1).
 
 The pipeline also runs from the command line, from `backend/`:
 
@@ -229,13 +230,13 @@ Open [localhost:5173](http://localhost:5173). `compose.yaml` runs two services:
 - **`backend`:** FastAPI on port 8000 inside the Compose network only, built from the repository root with `backend/Dockerfile` and run as a non-root user. The root `.dockerignore` is an allowlist (backend code, `backend/demo/`, `backend/llm_cache/` and the Kestrel upload ZIP).
 - **`frontend`:** the production build with `VITE_API_BASE_URL=/api`, served by Caddy on `127.0.0.1:5173`. Caddy proxies `/api/` to the backend, stripping the prefix as Vite does, accepts requests up to 100 MiB and allows 600 seconds for backend response headers. It starts once the backend is healthy.
 
-The demo button and the Kestrel upload work without a key. Case data lives in the `mapletrace-data` volume at `/data`; it survives `make docker-down` and is removed by `docker compose down -v`.
+The demo button works without a key. Case data lives in the `mapletrace-data` volume at `/data`; it survives `make docker-down` and is removed by `docker compose down -v`.
 
 Compose reads `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` (optional) and the per-role model settings (`MAPLETRACE_INVESTIGATOR_MODEL`, default `anthropic:claude-sonnet-5-5`, plus `MAPLETRACE_CHAT_MODEL`, `MAPLETRACE_VISION_MODEL` and `MAPLETRACE_LABELS_MODEL`; see `backend/README.md`, "Choosing models") from your shell or a git-ignored root `.env`; never commit keys. `MAPLETRACE_DATA`, `MAPLETRACE_MAX_UPLOAD_MB=100` and `MAPLETRACE_CORS` are set in `compose.yaml`. If you raise the upload limit, also raise `max_size` in `frontend/Caddyfile`.
 
 For a mock-only frontend without a backend: `docker build --build-arg VITE_API_BASE_URL=mock -t mapletrace-mock frontend`, then `docker run --rm -p 127.0.0.1:5173:80 mapletrace-mock`.
 
-The production deployment at [mapletrace.work](https://mapletrace.work) runs the same images on a Vultr VM; see [scripts/README.md](scripts/README.md).
+The production deployment at [mapletrace.work](https://mapletrace.work) runs the same images on a Vultr VM as a public, read-only Kestrel replay: uploads, billed model requests, investigator overrides and the API docs are off, and only the demo, its recorded answers and reads remain. See [scripts/README.md](scripts/README.md) for the deployment policy.
 
 ## Docs
 

@@ -193,11 +193,11 @@ class LLMRun:
         purpose = "claim_extraction" if self._extracting else (info["tag"] or "investigator")
         model = self.cfg.get("verifier_model" if purpose == "verifier" else "model") or DEFAULT_MODEL
         if info["replayed"]:
-            stats = call_stats(info["generations"], info["latency_ms"])
+            stats = call_stats(info["generations"], info["latency_ms"], model=model)
             start, end = tr.replayed_call(stats["durationMs"])
             tr.llm_call(purpose, model, stats, True, end, start)
         else:
-            stats = call_stats(info["generations"], info["latency_ms"], "live")
+            stats = call_stats(info["generations"], info["latency_ms"], "live", model=model)
             end = tr.now_ms()
             tr.llm_call(purpose, model, stats, False, end, max(end - stats["durationMs"], 0))
 

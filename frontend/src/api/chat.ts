@@ -1,3 +1,5 @@
+import { resolveApiBase } from "./client";
+
 /** Backend case chat contract (see frontend/CHAT.md). This adapter never supplies mock answers. */
 export type ChatCitation = {
   evidence_id: string;
@@ -29,10 +31,11 @@ export type ChatStatus = {
   available: boolean;
   case_id?: string;
   authoritative?: boolean;
-  /** True when the server holds an API key, so typed questions call the model. */
+  /** True when the server holds an API key and allows live chat, so typed questions call the model. */
   live?: boolean;
   mode?: "live" | "replay";
   model?: string;
+  modelId?: string;
   suggestions?: ChatSuggestion[];
   reason?: string;
 };
@@ -55,6 +58,7 @@ export type ChatStep =
       inputTokens: number;
       outputTokens: number;
       costUsd: number;
+      costSource?: "priced" | "unpriced";
       durationMs: number;
       durationSource: "recorded" | "estimated" | "live";
     }
@@ -76,8 +80,33 @@ export class ChatRequestError extends Error {
   }
 }
 
-const configuredBase = import.meta.env.VITE_CHAT_API_BASE_URL?.trim();
-const apiBase = (configuredBase || "").replace(/\/$/, "");
+/**
+ * Chat paths are relative to a base. Same-origin deployments use `/api` (Vite
+ * and Caddy forward it to the backend). When `VITE_CHAT_API_BASE_URL` is set,
+ * use it verbatim: a bare backend origin such as `http://127.0.0.1:8000`
+ * reaches `/chat/status` directly, and a proxied prefix must include `/api`
+ * itself. Only a trailing slash is removed, so `/api` is never doubled.
+ */
+export function resolveChatBase(
+  configuredChat: string | undefined,
+  configuredApi: string | undefined,
+  mode: string,
+): string {
+  const configured = configuredChat?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  const shared = resolveApiBase(configuredApi, mode);
+  return shared ? shared.replace(/\/+$/, "") : "/api";
+}
+
+const hasChatBackend = Boolean(
+  import.meta.env.VITE_CHAT_API_BASE_URL?.trim() ||
+  resolveApiBase(import.meta.env.VITE_API_BASE_URL, import.meta.env.MODE),
+);
+const apiBase = resolveChatBase(
+  import.meta.env.VITE_CHAT_API_BASE_URL,
+  import.meta.env.VITE_API_BASE_URL,
+  import.meta.env.MODE,
+);
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBase}${path}`, {
@@ -153,7 +182,7 @@ export const chatApi = {
   async status(caseId: string, signal?: AbortSignal): Promise<ChatStatus> {
     try {
       const result = await request<ChatStatus>(
-        `/api/chat/status?case_id=${encodeURIComponent(caseId)}`,
+        `/chat/status?case_id=${encodeURIComponent(caseId)}`,
         { signal },
       );
       if (result.case_id !== caseId) {
@@ -185,7 +214,7 @@ export const chatApi = {
         throw error;
       return {
         available: false,
-        reason: configuredBase
+        reason: hasChatBackend
           ? "The chat service is unavailable."
           : "Chat is unavailable for this fictional preview case.",
       };
@@ -199,7 +228,7 @@ export const chatApi = {
     signal?: AbortSignal,
   ): Promise<ChatReply> {
     const reply = await request<ChatReply>(
-      `/api/cases/${encodeURIComponent(caseId)}/chat`,
+      `/cases/${encodeURIComponent(caseId)}/chat`,
       {
         method: "POST",
         body: JSON.stringify({ message, thread_id: threadId }),

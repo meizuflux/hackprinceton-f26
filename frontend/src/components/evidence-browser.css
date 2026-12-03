@@ -21,14 +21,14 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  color: var(--green);
+  color: var(--brand);
 }
 .evidence-empty-icon {
   display: flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  color: var(--green);
+  color: var(--brand);
   margin-bottom: 8px;
 }
 .evidence-eyebrow {

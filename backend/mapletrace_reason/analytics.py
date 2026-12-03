@@ -248,7 +248,9 @@ def access_anomalies(ctx: Context, max_items: int = 12, per_file: int = 2) -> li
         raw = -model.score_samples(X)
         norm = (raw - raw.min()) / (raw.max() - raw.min() + 1e-9)
         picked, seen_sig = 0, set()
-        for idx in np.argsort(-norm):
+        # Records with identical features score identically. A stable sort breaks those ties by record order; the
+        # default quicksort left their order to the CPU's SIMD sort, so it differed between machines.
+        for idx in np.argsort(-norm, kind="stable"):
             if not flagged[idx] or picked >= per_file:
                 continue
             r = rs[idx]

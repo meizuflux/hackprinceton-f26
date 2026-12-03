@@ -127,7 +127,16 @@ def test_call_stats_and_latency_roundtrip(tmp_path):
     assert s["inputTokens"] == 500 and s["cacheReadTokens"] == 400 and s["cacheWriteTokens"] == 100
     assert s["durationSource"] == "estimated" and s["durationMs"] == 600 + 2750
     assert s["costUsd"] == round((500 * 2 + 550 * 10 + 400 * 0.2 + 100 * 2.5) / 1e6, 6)
+    assert s["costSource"] == "priced"
     assert call_stats(AIMessage("x"), 1234)["durationSource"] == "recorded"
+
+    # Prices follow the configured model, and an unlisted provider/model is never priced at Sonnet rates.
+    opus = call_stats(AIMessage("x", usage_metadata=usage), model="anthropic:claude-opus-5-5")
+    assert opus["costSource"] == "priced"
+    assert opus["costUsd"] == round((500 * 4 + 550 * 20 + 400 * 0.2 + 100 * 5) / 1e6, 6)
+    gemini = call_stats(AIMessage("x", usage_metadata=usage), model="google_genai:gemini-3-pro")
+    assert gemini["costSource"] == "unpriced" and gemini["costUsd"] == 0
+    assert gemini["inputTokens"] == 500 and gemini["outputTokens"] == 550  # usage is still reported
 
     path = tmp_path / "c.jsonl"
     seen = []

@@ -37,10 +37,10 @@ see below), `phase`, `type`.
 | `entities_linked` | ingest | `entities` (int), `links` (int) |
 | `stage_finished` | rules, ml, llm, agent | `stage` (pipeline stage name, e.g. `connections`, `findings`, `ml_signals`, `claims`, `contradictions`, `gaps`, `insights`, `agent_insights`), `label`, `counts` ({name: int}), `durationMs` |
 | `ml_signal` | ml | `id` (`ML-xx`), `signalType`, `title`, `method` (model name) |
-| `llm_call` | llm, agent | `purpose` (`claim_extraction`, `investigator`, `verifier`, `media_vision`, `display_labels`), `model`, `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `costUsd`, `durationMs`, `durationSource` (`recorded`, `estimated`, `live`), `replayed` (bool), `startMs` (replay-clock start; `tMs` is the end) |
+| `llm_call` | llm, agent | `purpose` (`claim_extraction`, `investigator`, `verifier`, `media_vision`, `display_labels`), `model`, `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `costUsd`, `costSource` (`priced` \| `unpriced`), `durationMs`, `durationSource` (`recorded`, `estimated`, `live`), `replayed` (bool), `startMs` (replay-clock start; `tMs` is the end) |
 | `agent_tool` | agent | `tool` (tool name), `args` (short object; strings truncated to 120 chars), `resultChars` (int) |
 | `insight_recorded` | agent | `id` (always `null`: display IDs are assigned when the run ends, match the board insight by `key`), `key`, `title` |
-| `run_finished` | output | `status` (`ready` or `failed`), `durationMs`, `totals` ({`records`, `nodes`, `edges`, `gaps`, `insights`, `signals`, `llmCalls`, `toolCalls`, `costUsd`}) |
+| `run_finished` | output | `status` (`ready` or `failed`), `durationMs`, `totals` ({`records`, `nodes`, `edges`, `gaps`, `insights`, `signals`, `llmCalls`, `toolCalls`, `costUsd`, `unpricedCalls`}) |
 
 ### Replay clock
 
@@ -52,7 +52,7 @@ A live billed run reports real durations (`"live"`). The response's top-level `t
 replayed call had a recorded latency, `estimated` if any did not, and `live` for a live run. The UI must label
 estimated timing as estimated.
 
-Cost uses the per-token prices in `backend/LLM_COSTS.md` and the usage the API reported for that call.
+Cost uses the per-token prices for that call's model in `backend/LLM_COSTS.md` (`costSource` says `unpriced` when the model has no documented price; its token counts are still reported and the run's `unpricedCalls` counts it).
 
 ## Board provenance
 
@@ -71,7 +71,8 @@ they share (edge `basis` says so). These nodes have `id` `sig-<key>` or `ins-<ke
 
 `POST /upload` accepts form field `analysis_mode`: `replay` (default: deterministic stages plus the committed LLM
 cache for this archive if one exists; free) or `live` (real model calls, billed; never reads or writes the
-committed cache). `live` without a server API key returns 400 `needs_api_key`. `GET /health` reports
+committed cache). `live` without a server API key returns 400 `needs_api_key` (or 403 `live_disabled` /
+`uploads_disabled` when server policy disables live work or uploads). `GET /health` reports
 `{"llmLive": bool}` so the UI can offer the live option. The confirm dialog
 shows the cost figures from `LLM_COSTS.md` as an estimate.
 
@@ -80,8 +81,8 @@ shows the cost figures from `LLM_COSTS.md` as an estimate.
 `POST /cases/{caseId}/chat` replies additionally carry `steps`: the answer's tool loop in order,
 
 ```json
-[{"type": "model_call", "inputTokens": 1200, "outputTokens": 300, "costUsd": 0.005, "durationMs": 4100,
-  "durationSource": "recorded|estimated|live"},
+[{"type": "model_call", "inputTokens": 1200, "outputTokens": 300, "costUsd": 0.005, "costSource": "priced",
+  "durationMs": 4100, "durationSource": "recorded|estimated|live"},
  {"type": "tool_call", "tool": "search_records", "args": {"query": "badge"}, "resultChars": 2311}]
 ```
 

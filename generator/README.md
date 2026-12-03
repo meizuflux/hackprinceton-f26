@@ -1,10 +1,10 @@
 # Case data generator
 
 Builds the synthetic **Kestrel** case in [`cases/kestrel/`](../cases/kestrel/README.md): an unreleased GPU
-engineering sample stolen from a fictional chip company. The output is fully deterministic. Every run with the
-same seed and pinned libraries produces byte-identical files.
-
-Caveat: text is byte-stable, but binary output (ZIP, JPEG, MP4) varies by platform; see [EVALUATION.md](EVALUATION.md) (P1 item 1).
+engineering sample stolen from a fictional chip company. The text, CSV and JSON output is fully deterministic:
+every run with the same seed and pinned libraries produces byte-identical files. JPEG, MP4 and ZIP bytes also
+reproduce on the recorded toolchain (`cases/kestrel/BUILD_INFO.json`), but may differ across hosts and ffmpeg builds;
+see [EVALUATION.md](EVALUATION.md) (P1 item 1).
 
 Everything is fictional: people, companies (Aurion Compute, Pacific Harbor Advisory, Sundao Microelectronics),
 phone numbers (the reserved 555-01xx range), plates, addresses and `.example` email domains.

@@ -57,7 +57,9 @@ never sent.
   checks this.
 - Cache: `backend/llm_cache/labels-<archive sha256>.jsonl`, keyed on (card input, prompt, model). The stage replays
   only, needs no key, and is skipped silently when the file is absent (as for Kestrel today). Recording is explicit:
-  `make backend-label-record` (billed; needs `ANTHROPIC_API_KEY`) replays the analysis cache, records only the labels
-  and rebuilds the demo snapshot.
+  `make backend-label-record` (billed; needs the configured provider's key, `ANTHROPIC_API_KEY` by default) replays
+  the analysis cache, records only the labels and rebuilds the demo snapshot.
 - Trace: one `llm_call` per card with `purpose: "display_labels"` and `stage_finished` for `display_labels`, only when
-  the cache exists. The trace cost uses the Sonnet price table in `llm_cache.py`, so it overstates a Haiku run.
+  the cache exists. Calls are priced by `PRICES_PER_MTOK` in `llm_cache.py`; since `claude-haiku-5-5` has no price row
+  there, it is reported as `costSource: "unpriced"` with `costUsd: 0` and counted in `unpricedCalls` (see
+  [LLM_COSTS.md](LLM_COSTS.md)).
