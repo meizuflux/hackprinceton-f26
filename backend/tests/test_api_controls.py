@@ -7,6 +7,7 @@ temporary data root, as the other API tests do, so they cannot touch backend/dat
 import importlib
 import json
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -329,12 +330,35 @@ def test_list_cases_ignores_hidden_stale_and_malformed_directories(api):
 
 
 # --------------------------------------------------------------------- finding 9: concurrent writes
-def test_concurrent_evidence_uploads_get_distinct_files_and_versions(api, sample_zip):
+def test_concurrent_evidence_uploads_get_distinct_files_and_versions(api, sample_zip, monkeypatch):
     appmod, client = api
     with open(sample_zip, "rb") as fh:
         first = client.post("/upload", files={"file": ("harbor.zip", fh, "application/zip")})
     case_id = first.json()["caseId"]
     assert client.get(f"/status/{first.json()['jobId']}").json()["status"] == "ready"
+
+    # Force the normal concurrent API jobs to finish out of order: v3 completes before v2 even starts analysis.
+    real_analyze, real_write_json = appmod.analyze, appmod._write_json
+    v3_analysis_done = threading.Event()
+    v3_metadata_saved = threading.Event()
+
+    def ordered_analyze(*args, **kwargs):
+        version = int(Path(args[0]).name[1:])
+        if version == 2:
+            assert v3_analysis_done.wait(timeout=60), "v3 analysis did not complete"
+            assert v3_metadata_saved.wait(timeout=60), "v3 metadata was not saved"
+        result = real_analyze(*args, **kwargs)
+        if version == 3:
+            v3_analysis_done.set()
+        return result
+
+    def ordered_write_json(path, obj):
+        real_write_json(path, obj)
+        if Path(path).name == "case.json" and any(v.get("version") == 3 for v in obj.get("versions", [])):
+            v3_metadata_saved.set()
+
+    monkeypatch.setattr(appmod, "analyze", ordered_analyze)
+    monkeypatch.setattr(appmod, "_write_json", ordered_write_json)
 
     def add(_):
         # A separate client per thread (each owns its event loop) and a fresh read of the same archive.
@@ -358,6 +382,8 @@ def test_concurrent_evidence_uploads_get_distinct_files_and_versions(api, sample
         assert (case / "ingest" / f"v{version}" / "analysis" / "v1" / "board.json").exists()
     for r in replies:
         assert client.get(f"/status/{r.json()['jobId']}").json()["status"] == "ready"
+    assert [v["version"] for v in meta["versions"]] == [1, 3, 2], "v3 finished before v2"
+    assert meta["versions"][meta["latest"]]["version"] == 3, "latest stays on the highest completed evidence version"
 
 
 def test_concurrent_override_reanalyses_claim_distinct_analysis_dirs(uploaded):
