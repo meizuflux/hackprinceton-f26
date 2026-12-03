@@ -33,6 +33,9 @@ cases/*/truth/
 .claude/settings.local.json
 .impeccable/config.local.json
 
+# Local git worktrees
+.worktrees/
+
 # Backend run outputs and generated sample data
 backend/runs/
 backend/data/
