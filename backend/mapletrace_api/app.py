@@ -91,10 +91,11 @@ def _env_limit(name: str, default: int) -> int:
         return max(0, int(default))
 
 
-# Public deployments must set MAPLETRACE_ALLOW_LIVE=0 so anonymous callers cannot start billed model work
-# (scripts/compose.vultr.yaml does). It gates live-mode uploads and chat recording; /demo, replay uploads
-# and recorded chat answers stay free. The public deployment also sets MAPLETRACE_ALLOW_UPLOADS=0, which
-# rejects every new upload while leaving the installed demo and its recorded answers readable.
+# Public deployments must set MAPLETRACE_READ_ONLY=1: it rejects every analyst mutation (new uploads, added
+# evidence and investigator overrides), hides the API docs and makes chat replay-only, while leaving /demo,
+# every GET and recorded answers public. The narrower allow flags below can also close uploads or billed
+# model work on their own; scripts/compose.vultr.yaml sets all three for defense in depth.
+READ_ONLY = _env_flag("MAPLETRACE_READ_ONLY", False)
 ALLOW_LIVE = _env_flag("MAPLETRACE_ALLOW_LIVE", True)
 ALLOW_UPLOADS = _env_flag("MAPLETRACE_ALLOW_UPLOADS", True)
 # Optional bearer token for mutating endpoints. /demo stays public so the demo entry point keeps working.
@@ -166,7 +167,11 @@ DEMO_SNAPSHOT = Path(__file__).resolve().parents[1] / "demo" / "kestrel.tar.gz"
 DEMO_ARCHIVE = REPO / "cases" / "kestrel" / "kestrel_case_upload.zip"
 DEMO_CASE_ID = "kestrel-demo"
 
-app = FastAPI(title="Mapletrace API", version="0.1.0")
+# The docs routes do not exist at all in read-only mode, so /docs, /redoc and /openapi.json fall through to
+# the ordinary unknown-route handler and leave no trace of the schema.
+app = FastAPI(title="Mapletrace API", version="0.1.0",
+              docs_url=None if READ_ONLY else "/docs", redoc_url=None if READ_ONLY else "/redoc",
+              openapi_url=None if READ_ONLY else "/openapi.json")
 app.add_middleware(CORSMiddleware, allow_methods=["*"], allow_headers=["*"],
                    allow_origins=os.environ.get("MAPLETRACE_CORS", "http://localhost:5173,http://127.0.0.1:5173").split(","))
 
@@ -177,6 +182,14 @@ chat_service = ChatService()
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str):
         self.status, self.code, self.message = status, code, message
+
+
+def _read_only_guard() -> None:
+    """Strict public-demo mode: no analyst writes. /demo and replay chat remain available by design."""
+    if READ_ONLY:
+        raise ApiError(403, "read_only", "this deployment is read-only: uploads, added evidence, investigator "
+                                         "overrides and live analysis are disabled; the demo, recorded chat and every "
+                                         "read keep working")
 
 
 def _error_body(code: str, message: str) -> dict:
@@ -415,8 +428,9 @@ def health():
     # models: the resolved provider:model per role (never keys), and whether each could call its provider live.
     # policy: effective abuse controls, so operators and clients can see why writes or live work are refused.
     return {"ok": True, "time": _now(), "llmLive": INVESTIGATOR.live() and ALLOW_LIVE, "models": models.summary(),
-            "policy": {"uploads": ALLOW_UPLOADS, "liveUploads": ALLOW_LIVE,
-                       "liveChat": ALLOW_LIVE and chat_service.live(),
+            "policy": {"readOnly": READ_ONLY, "uploads": ALLOW_UPLOADS and not READ_ONLY,
+                       "liveUploads": ALLOW_LIVE and not READ_ONLY,
+                       "liveChat": not READ_ONLY and ALLOW_LIVE and chat_service.live(),
                        "tokenRequired": bool(API_TOKEN),
                        "chatRateLimitPerMinute": CHAT_LIMITER.per_minute,
                        "uploadRateLimitPerMinute": UPLOAD_LIMITER.per_minute}}
@@ -427,6 +441,7 @@ async def upload(request: Request, background: BackgroundTasks, file: UploadFile
                  case_name: Optional[str] = Form(None), timezone_name: Optional[str] = Form(None, alias="timezone"),
                  llm: bool = Form(False), analysis_mode: str = Form("replay")):
     _guard(request, UPLOAD_LIMITER)
+    _read_only_guard()
     # the /docs form pre-fills optional fields with the placeholder "string"; treat that as empty
     case_name = None if (case_name or "").strip() in ("", "string") else case_name
     timezone_name = None if (timezone_name or "").strip() in ("", "string") else timezone_name.strip()
@@ -831,6 +846,7 @@ class OverrideIn(BaseModel):
 @app.post("/cases/{case_id}/overrides")
 def add_override(case_id: str, body: OverrideIn, request: Request, background: BackgroundTasks):
     _guard(request, UPLOAD_LIMITER)
+    _read_only_guard()
     case_dir = _case_dir(case_id)
     if body.action not in history.ACTIONS:
         raise ApiError(400, "bad_action", f"action must be one of {sorted(history.ACTIONS)}")
@@ -871,6 +887,7 @@ def _reanalyse(job_id: str, case_id: str, v: dict) -> None:
 @app.post("/cases/{case_id}/evidence")
 async def add_evidence(case_id: str, request: Request, background: BackgroundTasks, file: UploadFile = File(...)):
     _guard(request, UPLOAD_LIMITER)
+    _read_only_guard()
     if not ALLOW_UPLOADS:
         raise ApiError(403, "uploads_disabled", "this deployment does not accept new evidence; open the demo case "
                                                 "instead")

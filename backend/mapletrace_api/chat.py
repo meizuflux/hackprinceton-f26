@@ -41,10 +41,15 @@ MAX_MESSAGE = 1000
 
 
 def _allow_live() -> bool:
-    """Billed live chat is a server policy decision as well as a key question (`MAPLETRACE_ALLOW_LIVE`).
+    """Billed live chat is a server policy decision as well as a key question.
 
-    Read at call time so a policy change and the tests that exercise it cannot leave a stale module global.
+    `MAPLETRACE_READ_ONLY` is the strict public-demo switch and always wins; otherwise
+    `MAPLETRACE_ALLOW_LIVE` decides. Read at call time so a policy change and the tests that exercise it
+    cannot leave a stale module global.
     """
+    read_only = (os.environ.get("MAPLETRACE_READ_ONLY", "") or "").strip().lower()
+    if read_only and read_only not in ("0", "false", "no", "off"):
+        return False
     raw = os.environ.get("MAPLETRACE_ALLOW_LIVE")
     if raw is None or not raw.strip():
         return True
