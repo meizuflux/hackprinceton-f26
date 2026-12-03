@@ -22,8 +22,10 @@ latency get an estimate, flagged `durationSource: "estimated"`:
 
 (output tokens include reasoning tokens). The two constants are not a measurement: the original recording did not
 keep latencies, so they are calibrated so that the Kestrel recording's 38 calls (about 60k output tokens) add up to
-roughly the five minutes that run took. Entries recorded from now on keep their real `latency_ms`. Cost uses backend/LLM_COSTS.md: $2 input, $10 output, $0.20 cache read and $2.50 five-minute cache
-write per million tokens.
+roughly the five minutes that run took. Entries recorded from now on keep their real `latency_ms`. Cost uses the
+price row for the configured model in `PRICES_PER_MTOK` (backend/LLM_COSTS.md). A model that is not in that table —
+for example a configured Gemini or OpenAI model — is reported as `costSource: "unpriced"` with cost 0 instead of
+being priced at another model's rates.
 """
 
 from __future__ import annotations
@@ -54,10 +56,25 @@ REPLAY_CLASSES: tuple[type, ...] = (AIMessage, ChatGeneration)
 # Process-wide lock around warnings.catch_warnings(), which mutates sys.modules['warnings'].filters globally.
 _WARNINGS_LOCK = threading.Lock()
 
-
-# $ per million tokens (Sonnet 5.5, backend/LLM_COSTS.md)
-PRICE_PER_MTOK = {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.50}
+# $ per million tokens, keyed by the model label the recording uses (`models.ModelSpec.label`: the bare name for
+# Anthropic models, `provider:model` otherwise). Only models priced in backend/LLM_COSTS.md are listed: pricing a
+# Gemini or OpenAI call with Anthropic prices is worse than reporting it as unpriced (`price_for`).
+DEFAULT_MODEL = "claude-sonnet-5-5"
+PRICES_PER_MTOK: dict[str, dict[str, float]] = {
+    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.50},
+    "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0},
+}
 EST_BASE_MS, EST_TOKENS_PER_S = 600, 200
+
+
+def price_for(model: str | None) -> tuple[dict[str, float] | None, Literal["priced", "unpriced"]]:
+    """Per-million-token prices for `model` and whether they are known. A model missing from the table is `unpriced`,
+    never estimated at another model's prices; its cost is reported as 0 with `costSource: "unpriced"`."""
+    name = (model or DEFAULT_MODEL).strip()
+    if name.startswith("anthropic:"):
+        name = name.split(":", 1)[1]
+    price = PRICES_PER_MTOK.get(name)
+    return (price, "priced") if price else (None, "unpriced")
 
 
 def _usage_of(obj) -> dict:
@@ -68,24 +85,28 @@ def _usage_of(obj) -> dict:
     return dict(getattr(msg, "usage_metadata", None) or {})
 
 
-def call_stats(generation_or_message, latency_ms: float | None = None, source: str | None = None) -> dict:
-    """{inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, durationMs, durationSource} for one
-    model response. `inputTokens` counts only uncached input (LangChain's `input_tokens` includes cache reads and
-    writes). `latency_ms` is the measured or recorded wall time; without it the duration is estimated (see the module
-    docstring). `source` overrides `durationSource` (`"live"` for a call that was just made)."""
+def call_stats(generation_or_message, latency_ms: float | None = None, source: str | None = None,
+               model: str | None = None) -> dict:
+    """{inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, costSource, durationMs, durationSource}
+    for one model response. `inputTokens` counts only uncached input (LangChain's `input_tokens` includes cache reads
+    and writes). `latency_ms` is the measured or recorded wall time; without it the duration is estimated (see the
+    module docstring). `source` overrides `durationSource` (`"live"` for a call that was just made). `model` selects
+    the price row (`price_for`); without one the default model's prices are used."""
     u = _usage_of(generation_or_message)
     detail = u.get("input_token_details") or {}
     read, write = int(detail.get("cache_read") or 0), int(detail.get("cache_creation") or 0)
     out = int(u.get("output_tokens") or 0)
     fresh = max(int(u.get("input_tokens") or 0) - read - write, 0)
-    cost = (fresh * PRICE_PER_MTOK["input"] + out * PRICE_PER_MTOK["output"] + read * PRICE_PER_MTOK["cache_read"]
-            + write * PRICE_PER_MTOK["cache_write"]) / 1e6
+    price, cost_source = price_for(model)
+    cost = 0.0 if price is None else (
+        fresh * price["input"] + out * price["output"] + read * price["cache_read"] + write * price["cache_write"]) / 1e6
     if latency_ms is None:
         duration, src = EST_BASE_MS + out / EST_TOKENS_PER_S * 1000, "estimated"
     else:
         duration, src = latency_ms, source or "recorded"
     return {"inputTokens": fresh, "outputTokens": out, "cacheReadTokens": read, "cacheWriteTokens": write,
-            "costUsd": round(cost, 6), "durationMs": int(round(duration)), "durationSource": src}
+            "costUsd": round(cost, 6), "costSource": cost_source, "durationMs": int(round(duration)),
+            "durationSource": src}
 
 
 class CacheMiss(RuntimeError):

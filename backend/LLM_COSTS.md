@@ -22,6 +22,12 @@ By stage:
 
 For comparison, the same token counts on `claude-opus-5-5` ($4 input, $20 output, $0.20 cache read, $5 cache write per 1M tokens) would cost about $2.40. A different model would not use exactly the same tokens, so treat this as a rough guide.
 
+## Which models the costs cover
+
+`mapletrace_reason/llm_cache.py` keeps one price row per model label (`PRICES_PER_MTOK`): `claude-sonnet-5-5` and `claude-opus-5-5` today. The trace and chat steps price each call with the model that made it, not always with Sonnet.
+
+A configured model without a price row — for example `google_genai:gemini-3-pro`, an OpenAI model or `claude-haiku-5-5` — is reported as `costSource: "unpriced"` with `costUsd: 0`, and the run's `unpricedCalls` total counts it. Its tokens and duration are still reported. Add a row here and in `PRICES_PER_MTOK` after checking the provider's current list price; do not reuse another model's prices.
+
 ## What changes the cost
 
 - **Case size:** claim extraction scales with the number of statements and interviews. The investigator's cost depends on how many steps it takes. Its limits are `max_steps` (default 40) and `max_insights` (default 5), and it stops early when it has nothing well supported to add. Kestrel used 26 agent and verifier calls.

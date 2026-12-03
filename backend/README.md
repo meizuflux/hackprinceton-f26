@@ -17,7 +17,7 @@ upload.zip ──► mapletrace_ingest ──► case.db ──► mapletrace_re
 
 ## Quick start
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.11+ (3.12 pinned in `.python-version`). The backend is a uv project: dependencies live in `pyproject.toml` (test tools in the `dev` group) and are locked in `uv.lock`. From the repository root, `make backend-install` runs `uv sync --locked` into `backend/.venv`, and `make backend-test`, `make backend-ingest-kestrel`, `make backend-analyze-kestrel` and `make backend-serve` run the steps below. `make dev` also starts the frontend.
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.11.4+ (3.12 pinned in `.python-version`); the snapshot restore in `/demo` uses `tarfile`'s `filter="data"` extraction guard, which Python added in 3.12 and backported to 3.11.4, 3.10.12, 3.9.17 and 3.8.17. The backend is a uv project: dependencies live in `pyproject.toml` (test tools in the `dev` group) and are locked in `uv.lock`. From the repository root, `make backend-install` runs `uv sync --locked` into `backend/.venv`, and `make backend-test`, `make backend-ingest-kestrel`, `make backend-analyze-kestrel` and `make backend-serve` run the steps below. `make dev` also starts the frontend.
 
 By hand, from `backend/` (`uv run` uses the locked environment; the `python -m ...` commands below work the same with `uv run` in front, or with `.venv` activated):
 
