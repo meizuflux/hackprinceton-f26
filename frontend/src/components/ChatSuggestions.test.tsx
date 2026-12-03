@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ChatStatus } from "../api/chat";
+import { ChatComposer } from "./ChatComposer";
 import { ChatFailureNotice, ChatSuggestions } from "./ChatSuggestions";
 
 const status: ChatStatus = {
@@ -90,6 +91,44 @@ describe("ChatSuggestions", () => {
     expect(html).toContain("GEMINI_API_KEY");
     expect(html).not.toContain("Anthropic");
   });
+
+  it("renders replay_only failures as a status notice without Retry", () => {
+    const html = renderToStaticMarkup(
+      <ChatFailureNotice
+        failure={{
+          code: "replay_only",
+          message:
+            "This deployment answers only recorded questions. Live questions are disabled by the server.",
+        }}
+        pending={false}
+        onRetry={() => {}}
+      />,
+    );
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Replay-only mode.");
+    expect(html).toContain("Live questions are disabled by the server.");
+    expect(html).not.toContain("Needs an API key");
+    expect(html).not.toContain("Retry");
+  });
+});
+
+describe("ChatComposer", () => {
+  it("explains replay-only deployments without asking for an API key", () => {
+    const html = renderToStaticMarkup(
+      <ChatComposer
+        inputId="chat-test"
+        live={false}
+        available
+        pending={false}
+        replayOnly
+        onAsk={() => false}
+        onCancel={() => {}}
+      />,
+    );
+    expect(html).toContain("Live questions are disabled on this server");
+    expect(html).toContain("replay-only");
+    expect(html).not.toContain("API key");
+  });
 });
 
 describe("ChatFailureNotice", () => {
@@ -107,5 +146,43 @@ describe("ChatFailureNotice", () => {
     );
     expect(html).toContain("GEMINI_API_KEY");
     expect(html).not.toContain("Anthropic");
+  });
+
+  it("renders replay_only failures as a status notice without Retry", () => {
+    const html = renderToStaticMarkup(
+      <ChatFailureNotice
+        failure={{
+          code: "replay_only",
+          message:
+            "This deployment answers only recorded questions. Live questions are disabled by the server.",
+        }}
+        pending={false}
+        onRetry={() => {}}
+      />,
+    );
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Replay-only mode.");
+    expect(html).toContain("Live questions are disabled by the server.");
+    expect(html).not.toContain("Needs an API key");
+    expect(html).not.toContain("Retry");
+  });
+});
+
+describe("ChatComposer", () => {
+  it("explains replay-only deployments without asking for an API key", () => {
+    const html = renderToStaticMarkup(
+      <ChatComposer
+        inputId="chat-test"
+        live={false}
+        available
+        pending={false}
+        replayOnly
+        onAsk={() => false}
+        onCancel={() => {}}
+      />,
+    );
+    expect(html).toContain("Live questions are disabled on this server");
+    expect(html).toContain("replay-only");
+    expect(html).not.toContain("API key");
   });
 });

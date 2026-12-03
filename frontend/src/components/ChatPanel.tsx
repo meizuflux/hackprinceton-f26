@@ -198,6 +198,7 @@ export function ChatPanel({
         available={chat.status?.available === true}
         pending={chat.pending}
         holding={playing}
+        replayOnly={chat.status?.reason?.toLowerCase().includes("replay-only")}
         onAsk={chat.ask}
         onCancel={chat.cancel}
       />

@@ -96,14 +96,19 @@ export function ChatFailureNotice({
   pending: boolean;
   onRetry: () => void;
 }) {
-  if (failure.code === "needs_api_key") {
+  if (failure.code === "needs_api_key" || failure.code === "replay_only") {
+    const replayOnly = failure.code === "replay_only";
     return (
       <div className="chat-notice" role="status">
         <KeyRound size={14} aria-hidden="true" />
         <p>
-          <strong>Needs an API key.</strong>{" "}
+          <strong>
+            {replayOnly ? "Replay-only mode." : "Needs an API key."}
+          </strong>{" "}
           {failure.message ||
-            "This answer has not been recorded, and live questions need an API key on the server."}
+            (replayOnly
+              ? "This deployment answers only recorded questions."
+              : "This answer has not been recorded, and live questions need an API key on the server.")}
         </p>
       </div>
     );

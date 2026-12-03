@@ -19,7 +19,7 @@ export type ChatEntry = ChatMessage & {
 
 export type ChatFailure = {
   message: string;
-  /** `needs_api_key`: not recorded, and the server has no key for a live call. */
+  /** `needs_api_key` or `replay_only`: not recorded, and the server will not make a live call. */
   code?: string;
 };
 
@@ -141,9 +141,10 @@ export function useCaseChat(
       (s) => s.question === question && s.recorded,
     );
     if (status.live === false && !recorded) {
+      const replayOnly = status.reason?.toLowerCase().includes("replay-only");
       setFailure({
-        message: "This answer has not been recorded.",
-        code: "needs_api_key",
+        message: status.reason || "This answer has not been recorded.",
+        code: replayOnly ? "replay_only" : "needs_api_key",
       });
       return;
     }
