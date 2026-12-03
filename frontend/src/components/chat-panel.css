@@ -74,6 +74,7 @@
   gap: 12px;
 }
 .chat-unavailable-heading button,
+.chat-status-error button,
 .chat-error button {
   display: inline-flex;
   align-items: center;
@@ -375,6 +376,10 @@
   gap: 7px;
   color: var(--muted);
   font-size: 12px;
+}
+.chat-status-error {
+  justify-content: space-between;
+  color: #e2b5a2;
 }
 .chat-spinner {
   animation: chat-spin 1s linear infinite;

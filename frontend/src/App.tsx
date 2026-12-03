@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api/client";
 import { isApiError } from "./api/http";
+import { loadRetryDelay, shouldRetryLoad } from "./api/retry";
 import type { Selection } from "./components/Inspector";
 import { WorkspaceRoute } from "./components/WorkspaceRoute";
 import {
@@ -50,8 +51,8 @@ export default function App() {
       route.kind === "case" ||
       route.kind === "projects" ||
       route.kind === "new-project",
-    retry: (count, error) =>
-      count < 2 && (!isApiError(error) || error.status >= 500),
+    retry: (count, error) => shouldRetryLoad(count, error),
+    retryDelay: loadRetryDelay,
     // A case opened while its import still runs becomes loadable when it finishes.
     refetchInterval: (query) =>
       isApiError(query.state.error, "not_ready") && routeCaseId !== failedCaseId
@@ -62,7 +63,15 @@ export default function App() {
     queryKey: ["cases"],
     queryFn: () => api.listCases(),
     enabled: api.mode === "live" && route.kind !== "welcome",
+    retry: (count, error) => shouldRetryLoad(count, error),
+    retryDelay: loadRetryDelay,
   });
+  const projectsError =
+    casesQuery.isError || casesQuery.isRefetchError
+      ? casesQuery.error instanceof Error
+        ? casesQuery.error.message
+        : "The case service is unreachable."
+      : undefined;
   const caseNotReady = isApiError(caseQuery.error, "not_ready");
   // A query with no data goes back to "pending" on every refetch. While an import runs, those
   // refetches must not swap the board for the opening spinner: that remounts the replay and
@@ -153,6 +162,14 @@ export default function App() {
         <ProjectManager
           data={caseQuery.data}
           projects={listedProjects}
+          projectsError={projectsError}
+          projectsRetrying={
+            casesQuery.isFetching && projectsError !== undefined
+          }
+          onRetryProjects={() => {
+            if (!casesQuery.isFetching)
+              void casesQuery.refetch({ cancelRefetch: false });
+          }}
           persistent={api.mode === "live"}
           navigate={navigate}
           onDemo={() => void openCase()}

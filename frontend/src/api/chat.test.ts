@@ -63,7 +63,7 @@ describe("chat API adapter", () => {
     });
   });
 
-  it("does not enable non-authoritative or unreachable chat", async () => {
+  it("does not enable non-authoritative chat", async () => {
     vi.stubGlobal(
       "fetch",
       vi
@@ -79,11 +79,20 @@ describe("chat API adapter", () => {
       available: false,
       reason: "Chat is not connected to an authoritative ingested case.",
     });
+  });
 
+  it("keeps the fictional preview message without a configured backend", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
-    await expect(chatApi.status("case-123")).resolves.toMatchObject({
+    await expect(chatApi.status("case-123")).resolves.toEqual({
       available: false,
+      reason: "Chat is unavailable for this fictional preview case.",
     });
+  });
+
+  it("preserves an aborted status request", async () => {
+    const abort = new DOMException("Aborted", "AbortError");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+    await expect(chatApi.status("case-123")).rejects.toBe(abort);
   });
 
   it("sends a multi-turn request with its thread ID and propagates cancellation", async () => {

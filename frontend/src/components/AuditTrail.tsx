@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Check,
   History,
+  RotateCw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -124,9 +125,13 @@ export function AuditTrail({
         </div>
       )}
       {chain.isError && (
-        <p className="error-message audit-chain-error" role="alert">
-          Could not verify the audit chain: {chain.error.message}
-        </p>
+        <AuditChainFailure
+          message={chain.error.message}
+          retrying={chain.isFetching}
+          onRetry={() => {
+            if (!chain.isFetching) void chain.refetch({ cancelRefetch: false });
+          }}
+        />
       )}
       {showChain ? (
         <>
@@ -260,6 +265,35 @@ export function AuditTrail({
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * A failed verification request keeps the evidence report visible and offers
+ * one explicit retry; the button is inert while a request is already in flight.
+ */
+export function AuditChainFailure({
+  message,
+  retrying,
+  onRetry,
+}: {
+  message: string;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="audit-chain-error" role="alert">
+      <span>Could not verify the audit chain: {message}</span>
+      <button
+        type="button"
+        className="button button-secondary"
+        onClick={onRetry}
+        disabled={retrying}
+      >
+        <RotateCw size={14} aria-hidden="true" />
+        {retrying ? "Retrying…" : "Try again"}
+      </button>
+    </div>
   );
 }
 

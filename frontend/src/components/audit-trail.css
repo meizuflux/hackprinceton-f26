@@ -84,7 +84,24 @@
   font-size: 11px;
 }
 .audit-chain-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: 16px 20px 0;
+  padding: 10px 12px;
+  border: 1px solid #8a4a3a;
+  border-radius: 5px;
+  background: #3e2722;
+  color: #f0c9bc;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.audit-chain-error button {
+  flex: none;
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 12px;
 }
 
 .audit-toolbar {

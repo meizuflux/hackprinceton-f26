@@ -34,6 +34,7 @@ export function useCaseChat(
   const [threadId, setThreadId] = useState<string>();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<ChatFailure>();
+  const [statusError, setStatusError] = useState<string>();
   const [statusCheck, setStatusCheck] = useState(0);
   const activeRequest = useRef<AbortController | null>(null);
   const threadRef = useRef<string | undefined>(undefined);
@@ -42,12 +43,22 @@ export function useCaseChat(
   useEffect(() => {
     const controller = new AbortController();
     setStatus(null);
+    setStatusError(undefined);
     void chatApi
       .status(caseId, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setStatus(result);
       })
-      .catch(() => undefined);
+      .catch((cause) => {
+        // An abort is a case change or a manual recheck replacing this request,
+        // not a failed availability check.
+        if (controller.signal.aborted) return;
+        setStatusError(
+          cause instanceof Error && cause.message.trim()
+            ? cause.message
+            : "Could not check chat availability.",
+        );
+      });
     return () => controller.abort();
   }, [caseId, statusCheck]);
 
@@ -56,6 +67,7 @@ export function useCaseChat(
     setThreadId(undefined);
     setFailure(undefined);
     setPending(false);
+    setStatusError(undefined);
     return () => {
       activeRequest.current?.abort();
       activeRequest.current = null;
@@ -165,6 +177,8 @@ export function useCaseChat(
 
   return {
     status,
+    /** A rejected availability check: keep the pending view and offer a manual retry. */
+    statusError,
     messages,
     pending,
     failure,

@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   FolderOpen,
   Plus,
+  RotateCw,
   Search,
   X,
 } from "lucide-react";
@@ -24,6 +25,9 @@ export interface SessionProject {
 export function ProjectManager({
   data,
   projects,
+  projectsError,
+  projectsRetrying = false,
+  onRetryProjects,
   persistent = false,
   navigate,
   onDemo,
@@ -32,6 +36,10 @@ export function ProjectManager({
 }: {
   data?: CaseData;
   projects: SessionProject[];
+  /** The case service rejected the project list; show a retry instead of an empty list. */
+  projectsError?: string;
+  projectsRetrying?: boolean;
+  onRetryProjects?: () => void;
   /** True when cases come from the backend rather than session state. */
   persistent?: boolean;
   navigate: Navigate;
@@ -49,7 +57,7 @@ export function ProjectManager({
     !!demoCaseId && projects.some((project) => project.caseId === demoCaseId);
   // The empty live project list already offers the demo action; avoid duplicating it below.
   const demoInEmptyState =
-    !UPLOADS_ENABLED && persistent && projects.length === 0;
+    !UPLOADS_ENABLED && persistent && projects.length === 0 && !projectsError;
   const showDemo = !hasFictionalCase && !demoInEmptyState;
 
   return (
@@ -102,7 +110,10 @@ export function ProjectManager({
 
         <div className="project-toolbar">
           <h2>
-            Your projects <span>{projects.length}</span>
+            Your projects{" "}
+            <span>
+              {projectsError && projects.length === 0 ? "—" : projects.length}
+            </span>
           </h2>
           <label className="project-search">
             <Search size={16} aria-hidden="true" />
@@ -124,6 +135,26 @@ export function ProjectManager({
             )}
           </label>
         </div>
+
+        {projectsError && (
+          <div className="project-status" role="alert">
+            <div>
+              <strong>Could not load projects from the case service.</strong>
+              <p>{projectsError}</p>
+            </div>
+            {onRetryProjects && (
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={onRetryProjects}
+                disabled={projectsRetrying}
+              >
+                <RotateCw size={15} aria-hidden="true" />
+                {projectsRetrying ? "Retrying…" : "Try again"}
+              </button>
+            )}
+          </div>
+        )}
 
         {matching.length > 0 ? (
           <div className="project-list">
@@ -161,7 +192,7 @@ export function ProjectManager({
           </div>
         ) : projects.length > 0 ? (
           <p className="project-no-results">No projects match “{search}”.</p>
-        ) : (
+        ) : projectsError ? null : (
           <section className="project-empty">
             <h2>No projects yet</h2>
             <p>

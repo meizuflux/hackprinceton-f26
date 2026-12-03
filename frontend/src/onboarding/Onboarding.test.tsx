@@ -8,15 +8,22 @@ const render = ({
   projects,
   persistent,
   data,
+  projectsError,
+  projectsRetrying,
 }: {
   projects: SessionProject[];
   persistent?: boolean;
   data?: CaseData;
+  projectsError?: string;
+  projectsRetrying?: boolean;
 }) =>
   renderToStaticMarkup(
     <ProjectManager
       data={data}
       projects={projects}
+      projectsError={projectsError}
+      projectsRetrying={projectsRetrying}
+      onRetryProjects={() => {}}
       persistent={persistent}
       navigate={() => {}}
       onDemo={() => {}}
@@ -48,9 +55,45 @@ describe("project manager demo entry", () => {
     expect(html).not.toContain("Open the Kestrel demo");
   });
 
+  it("keeps exactly one demo action when an empty live project list fails", () => {
+    const html = render({
+      persistent: true,
+      projects: [],
+      projectsError: "The case service is unreachable.",
+    });
+    expect(
+      html.match(/Explore the demo case|Open the Kestrel demo/g) ?? [],
+    ).toHaveLength(1);
+    expect(html).toContain("Open the Kestrel demo");
+    expect(html).not.toContain("Explore the demo case");
+  });
+
   it("keeps the session project's fictional case entry", () => {
     const html = render({ data: demoCase, projects: [] });
     expect(html).toContain(demoCase.title);
     expect(html).toContain("Open case");
+  });
+
+  it("shows a retry instead of an empty list when the project query fails", () => {
+    const html = render({
+      persistent: true,
+      projects: [],
+      projectsError: "The case service is unreachable.",
+    });
+    expect(html).toContain("Could not load projects from the case service.");
+    expect(html).toContain("The case service is unreachable.");
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("No projects yet");
+  });
+
+  it("disables the project retry while it is already in flight", () => {
+    const html = render({
+      persistent: true,
+      projects: [],
+      projectsError: "The case service is unreachable.",
+      projectsRetrying: true,
+    });
+    expect(html).toContain("Retrying…");
+    expect(html).toContain("disabled");
   });
 });

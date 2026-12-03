@@ -180,45 +180,50 @@ export function citationLabel(citation: ChatCitation) {
 
 export const chatApi = {
   async status(caseId: string, signal?: AbortSignal): Promise<ChatStatus> {
+    let result: ChatStatus;
     try {
-      const result = await request<ChatStatus>(
+      result = await request<ChatStatus>(
         `/chat/status?case_id=${encodeURIComponent(caseId)}`,
         { signal },
       );
-      if (result.case_id !== caseId) {
-        return {
-          available: false,
-          case_id: result.case_id,
-          reason: "Chat is connected to a different case.",
-        };
-      }
-      if (result.available && result.authoritative !== true) {
-        return {
-          available: false,
-          case_id: result.case_id,
-          reason: "Chat is not connected to an authoritative ingested case.",
-        };
-      }
-      const suggestions = Array.isArray(result.suggestions)
-        ? result.suggestions.filter(
-            (s) => s && typeof s.question === "string" && s.question.trim(),
-          )
-        : undefined;
-      return {
-        ...result,
-        available: result.available === true,
-        ...(suggestions ? { suggestions } : {}),
-      };
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError")
         throw error;
+      // A fixture build has no chat service at all: keep the honest preview
+      // message. A configured backend failure is transient, so the hook can
+      // keep the pending view and offer a retry.
+      if (!hasChatBackend) {
+        return {
+          available: false,
+          reason: "Chat is unavailable for this fictional preview case.",
+        };
+      }
+      throw error;
+    }
+    if (result.case_id !== caseId) {
       return {
         available: false,
-        reason: hasChatBackend
-          ? "The chat service is unavailable."
-          : "Chat is unavailable for this fictional preview case.",
+        case_id: result.case_id,
+        reason: "Chat is connected to a different case.",
       };
     }
+    if (result.available && result.authoritative !== true) {
+      return {
+        available: false,
+        case_id: result.case_id,
+        reason: "Chat is not connected to an authoritative ingested case.",
+      };
+    }
+    const suggestions = Array.isArray(result.suggestions)
+      ? result.suggestions.filter(
+          (s) => s && typeof s.question === "string" && s.question.trim(),
+        )
+      : undefined;
+    return {
+      ...result,
+      available: result.available === true,
+      ...(suggestions ? { suggestions } : {}),
+    };
   },
 
   async send(
