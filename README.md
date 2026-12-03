@@ -28,7 +28,7 @@
 </p>
 
 > [!NOTE]
-> MapleTrace is a HackPrinceton Fall 2026 prototype. All case data is fictional, and the live site has no accounts or authentication, so upload fictional data only. The deployed API is replay-only: it refuses all new uploads and billed model work while serving the Kestrel demo and its recorded answers; see [the deployment notes](scripts/README.md).
+> MapleTrace is a HackPrinceton Fall 2026 prototype. All case data is fictional. The live site is a public, read-only replay of the Kestrel case: there are no accounts or sign-in, and uploads, billed model requests, investigator overrides and the API docs are off. The demo, its recorded answers and the case evidence stay readable; see [the deployment notes](scripts/README.md).
 
 ## What it is
 
@@ -197,6 +197,8 @@ make backend-test        # pytest, including a full Kestrel ingestion
 make data-verify         # rebuild the case and check every file hash
 ```
 
+Text, CSV and JSON output is byte-stable, while ZIP, JPEG and MP4 bytes depend on the host and ffmpeg build. A `make data-verify` hash mismatch on another machine can therefore be platform drift rather than corruption; see [generator/EVALUATION.md](generator/EVALUATION.md) (P1 item 1).
+
 The pipeline also runs from the command line, from `backend/`:
 
 ```sh
@@ -227,7 +229,7 @@ Compose reads `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` (optional) and the per-ro
 
 For a mock-only frontend without a backend: `docker build --build-arg VITE_API_BASE_URL=mock -t mapletrace-mock frontend`, then `docker run --rm -p 127.0.0.1:5173:80 mapletrace-mock`.
 
-The production deployment at [mapletrace.work](https://mapletrace.work) runs the same images on a Vultr VM; see [scripts/README.md](scripts/README.md).
+The production deployment at [mapletrace.work](https://mapletrace.work) runs the same images on a Vultr VM as a public, read-only Kestrel replay: uploads, billed model requests, investigator overrides and the API docs are off, and only the demo, its recorded answers and reads remain. See [scripts/README.md](scripts/README.md) for the deployment policy.
 
 ## Docs
 
@@ -241,7 +243,7 @@ The production deployment at [mapletrace.work](https://mapletrace.work) runs the
 | [backend/README.md](backend/README.md) | Ingestion, reasoning pipeline, LLM layer and cache, HTTP API |
 | [backend/TRACE.md](backend/TRACE.md) | Run trace contract used by the replay |
 | [backend/MEDIA.md](backend/MEDIA.md) | Photo and video evidence contract |
-| [backend/LLM_COSTS.md](backend/LLM_COSTS.md) | Measured cost of an LLM analysis and estimated chat cost |
+| [backend/LLM_COSTS.md](backend/LLM_COSTS.md) | Measured cost of the LLM analysis and case chat |
 | [generator/README.md](generator/README.md) | Case generator and the rules for changing it |
 | [generator/EVALUATION.md](generator/EVALUATION.md) | Known consistency issues in the generated case |
 | [cases/kestrel/README.md](cases/kestrel/README.md) | The Kestrel case contents (generated) |
