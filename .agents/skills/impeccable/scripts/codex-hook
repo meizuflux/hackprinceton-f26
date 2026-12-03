@@ -1,0 +1,206 @@
+#!/bin/sh
+# Codex adapter for the bundled Impeccable design hook.
+#
+# Codex runs a project hook with the session cwd. A session started in
+# frontend/ must still find the launcher at the Git root, and frontend edits
+# must use frontend/.impeccable/config.json even when the session started at
+# the root. Keep this adapter small: it resolves paths and routes the event,
+# while the pinned engine still owns detection, config parsing and output.
+#
+# Paths in hook stdin stay relative to the session cwd, because that is what
+# they mean to Codex. The frontend engine receives a copy whose cwd is the
+# frontend project and whose relative UI paths are rewritten to that project.
+#
+# Set IMPECCABLE_NO_DOWNLOAD for hook runs so a cold engine download cannot
+# consume the five-second budget; run the launcher with engine-probe once
+# outside the hook to install it. The launcher still verifies every cached or
+# downloaded binary against scripts/engine-checksums.txt.
+set -u
+
+case $0 in
+  */*|*\\*) self_dir=${0%[/\\]*} ;;
+  *) self_dir=. ;;
+esac
+self_dir=$(CDPATH= cd -- "$self_dir" 2>/dev/null && pwd) || self_dir=$PWD
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || root=""
+if [ -z "$root" ]; then
+  # .agents/skills/impeccable/scripts -> repository root
+  root=$(CDPATH= cd -- "$self_dir/../../../.." 2>/dev/null && pwd) || root=$PWD
+fi
+
+launcher="$root/.agents/skills/impeccable/scripts/impeccable"
+[ -x "$launcher" ] || launcher="$self_dir/impeccable"
+[ -x "$launcher" ] || exit 0
+
+frontend_dir="$root/frontend"
+frontend_config="$frontend_dir/.impeccable/config.json"
+
+tmp_base=${TMPDIR:-/tmp}
+payload="$tmp_base/impeccable-codex-hook.$$.json"
+frontend_payload="$tmp_base/impeccable-codex-hook.$$.frontend.json"
+root_out="$tmp_base/impeccable-codex-hook.$$.root.out"
+frontend_out="$tmp_base/impeccable-codex-hook.$$.frontend.out"
+cleanup() { rm -f "$payload" "$frontend_payload" "$root_out" "$frontend_out"; }
+trap cleanup EXIT HUP INT TERM
+
+cat > "$payload"
+
+event=$(sed -n 's/.*"hook_event_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$payload" | head -n 1)
+[ -n "$event" ] || exit 0
+
+cwd=$(sed -n 's/.*"cwd"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$payload" | head -n 1)
+[ -n "$cwd" ] || cwd=$PWD
+
+session_id=$(sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$payload" | head -n 1)
+# Codex Stop discovers session caches across the repository. Give the nested
+# frontend project its own session key so a root Stop cannot claim (and rescan
+# with root config) the frontend files its own hook already handled.
+frontend_session_id=""
+[ -n "$session_id" ] && frontend_session_id="$session_id:frontend"
+
+in_frontend=0
+case "$cwd" in
+  "$frontend_dir"|"$frontend_dir"/*) in_frontend=1 ;;
+esac
+
+has_frontend_root=0
+[ -d "$frontend_dir" ] && [ -f "$frontend_config" ] && has_frontend_root=1
+
+# True when this PostToolUse payload names a file under frontend/. Match the
+# exact path shape, not a bare "frontend" substring, so a root file such as
+# src/frontend-config.ts is never rerouted.
+payload_names_frontend() {
+  [ "$in_frontend" = 1 ] && return 0
+  [ "$has_frontend_root" = 1 ] || return 1
+  pattern_dir=$(printf '%s' "$frontend_dir" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+  grep -Eq \
+    -e '"file_path"[[:space:]]*:[[:space:]]*"((\./)?frontend/|'"$pattern_dir"'/)' \
+    -e '"path"[[:space:]]*:[[:space:]]*"((\./)?frontend/|'"$pattern_dir"'/)' \
+    -e '"target_file"[[:space:]]*:[[:space:]]*"((\./)?frontend/|'"$pattern_dir"'/)' \
+    -e '\*\*\* (Add|Update|Delete) File: ((\./)?frontend/|'"$pattern_dir"'/)' \
+    -e '\*\*\* Move to: ((\./)?frontend/|'"$pattern_dir"'/)' \
+    "$payload"
+}
+
+# Copy the payload for the frontend engine. Sessions rooted at the repository
+# send frontend/src/...; that project sees src/... because its config and
+# DESIGN.md live under frontend/.
+rewrite_for_frontend() {
+  escaped_cwd=$(printf '%s' "$cwd" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
+  escaped_frontend=$(printf '%s' "$frontend_dir" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
+  escaped_session=$(printf '%s' "$session_id" | sed 's/[][\\.^$*+?(){}|&]/\\&/g')
+  session_rewrite=""
+  if [ -n "$session_id" ]; then
+    session_rewrite='s#"session_id"[[:space:]]*:[[:space:]]*"'"$escaped_session"'"#"session_id":"'"$frontend_session_id"'"#'
+  fi
+  if [ "$in_frontend" = 1 ]; then
+    sed -e "$session_rewrite" \
+      -e 's#"cwd"[[:space:]]*:[[:space:]]*"'"$escaped_cwd"'"#"cwd":"'"$escaped_frontend"'"#' \
+      "$payload" > "$frontend_payload"
+  else
+    sed \
+      -e "$session_rewrite" \
+      -e 's#"cwd"[[:space:]]*:[[:space:]]*"'"$escaped_cwd"'"#"cwd":"'"$escaped_frontend"'"#' \
+      -e 's#"file_path"[[:space:]]*:[[:space:]]*"\./frontend/#"file_path":"#g' \
+      -e 's#"file_path"[[:space:]]*:[[:space:]]*"frontend/#"file_path":"#g' \
+      -e 's#"path"[[:space:]]*:[[:space:]]*"\./frontend/#"path":"#g' \
+      -e 's#"path"[[:space:]]*:[[:space:]]*"frontend/#"path":"#g' \
+      -e 's#"target_file"[[:space:]]*:[[:space:]]*"\./frontend/#"target_file":"#g' \
+      -e 's#"target_file"[[:space:]]*:[[:space:]]*"frontend/#"target_file":"#g' \
+      -e 's#\*\*\* Add File: \./frontend/#*** Add File: #g' \
+      -e 's#\*\*\* Add File: frontend/#*** Add File: #g' \
+      -e 's#\*\*\* Update File: \./frontend/#*** Update File: #g' \
+      -e 's#\*\*\* Update File: frontend/#*** Update File: #g' \
+      -e 's#\*\*\* Delete File: \./frontend/#*** Delete File: #g' \
+      -e 's#\*\*\* Delete File: frontend/#*** Delete File: #g' \
+      -e 's#\*\*\* Move to: \./frontend/#*** Move to: #g' \
+      -e 's#\*\*\* Move to: frontend/#*** Move to: #g' \
+      "$payload" > "$frontend_payload"
+  fi
+}
+
+run_engine() {
+  # run_engine <payload> <cwd> <output>; sets engine_status
+  : > "$3"
+  ( cd "$2" 2>/dev/null && IMPECCABLE_NO_DOWNLOAD=1 "$launcher" hook < "$1" > "$3" 2>/dev/null )
+  engine_status=$?
+  return "$engine_status"
+}
+
+notice_missing_engine() {
+  # A clean scan is silent; only a missing engine (launcher exit 127) earns a
+  # setup line. Keep the hook non-blocking either way.
+  [ "$1" = 127 ] && echo "impeccable: design hook skipped; run the bundled launcher with engine-probe once outside the hook to install the pinned engine." >&2
+  return 0
+}
+
+extract_context() {
+  sed -n 's/.*"additionalContext":"\(.*\)"}}$/\1/p' "$1" | head -n 1
+}
+
+emit_outputs() {
+  # emit_outputs <event> <root-out> <frontend-out>
+  root_text=$(extract_context "$2")
+  frontend_text=$(extract_context "$3")
+  if [ -n "$root_text" ] && [ -n "$frontend_text" ]; then
+    if [ "$root_text" = "$frontend_text" ]; then
+      cat "$2"
+    else
+      printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s\\n\\n%s"}}\n' \
+        "$1" "$root_text" "$frontend_text"
+    fi
+  elif [ -n "$root_text" ]; then
+    cat "$2"
+  elif [ -n "$frontend_text" ]; then
+    cat "$3"
+  fi
+}
+
+case "$event" in
+  PostToolUse)
+    if payload_names_frontend; then
+      if [ "$has_frontend_root" = 1 ]; then
+        rewrite_for_frontend
+        run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+        notice_missing_engine "$engine_status"
+        cat "$frontend_out"
+      else
+        run_engine "$payload" "$cwd" "$root_out"
+        notice_missing_engine "$engine_status"
+        cat "$root_out"
+      fi
+    else
+      run_engine "$payload" "$cwd" "$root_out"
+      notice_missing_engine "$engine_status"
+      cat "$root_out"
+    fi
+    ;;
+  Stop)
+    if [ "$in_frontend" = 1 ] && [ "$has_frontend_root" = 1 ]; then
+      rewrite_for_frontend
+      run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+      notice_missing_engine "$engine_status"
+      cat "$frontend_out"
+    elif [ "$has_frontend_root" != 1 ]; then
+      run_engine "$payload" "$cwd" "$root_out"
+      notice_missing_engine "$engine_status"
+      cat "$root_out"
+    else
+      # The root session may have touched both projects. Each engine scans
+      # the files its own PostToolUse pass recorded, so run both and merge.
+      run_engine "$payload" "$cwd" "$root_out"
+      root_status=$engine_status
+      rewrite_for_frontend
+      run_engine "$frontend_payload" "$frontend_dir" "$frontend_out"
+      frontend_status=$engine_status
+      notice_missing_engine "$root_status"
+      notice_missing_engine "$frontend_status"
+      emit_outputs "$event" "$root_out" "$frontend_out"
+    fi
+    ;;
+  *)
+    run_engine "$payload" "$cwd" "$root_out"
+    cat "$root_out"
+    ;;
+esac

@@ -13,5 +13,12 @@
         "reason": "Claude (orchestrator): .legend-thread is a 24x0px legend line swatch drawn with a 3px top border, not a rounded card"
       }
     ]
+  },
+  "hook": {
+    "enabled": true,
+    "limits": {
+      "maxFindings": 5,
+      "maxChars": 8000
+    }
   }
 }
