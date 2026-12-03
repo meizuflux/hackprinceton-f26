@@ -12,7 +12,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.load import loads  # noqa: E402
 from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 
-from mapletrace_reason.llm_cache import CACHE_DIR, CACHE_OBJECTS, CacheMiss, ReplayCache, request_key  # noqa: E402
+from mapletrace_reason.llm_cache import CACHE_DIR, REPLAY_CLASSES, CacheMiss, ReplayCache, request_key  # noqa: E402
 
 
 def _model(cache, replies):
@@ -92,6 +92,6 @@ def test_deserialization_uses_an_explicit_allowlist(tmp_path):
     for cache_file in sorted(CACHE_DIR.glob("*.jsonl")):
         for line in cache_file.read_text(encoding="utf-8").splitlines():
             if line.strip() and "generations" in (row := json.loads(line)):
-                loads(row["generations"], allowed_objects=CACHE_OBJECTS)
+                loads(row["generations"], allowed_objects=REPLAY_CLASSES)
                 entries += 1
     assert entries >= 60, "the analysis and chat recordings should be exercised"
