@@ -23,9 +23,9 @@ def api(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("MAPLETRACE_DATA", str(tmp_path / "data"))
-    for name in ("MAPLETRACE_ALLOW_LIVE", "MAPLETRACE_API_TOKEN", "MAPLETRACE_TRUST_PROXY",
-                 "MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN", "MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN",
-                 "MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN"):
+    for name in ("MAPLETRACE_ALLOW_UPLOADS", "MAPLETRACE_ALLOW_LIVE", "MAPLETRACE_API_TOKEN",
+                 "MAPLETRACE_TRUST_PROXY", "MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN",
+                 "MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN", "MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN"):
         monkeypatch.delenv(name, raising=False)
     import mapletrace_api.app as appmod
     importlib.reload(appmod)
@@ -104,20 +104,61 @@ def test_live_upload_is_refused_when_the_server_disables_it(api):
                                  files={"file": ("a.zip", b"PK", "application/zip")}), 400, "bad_analysis_mode")
 
 
+def test_public_replay_only_gate_rejects_every_new_upload(api):
+    appmod, client = api
+    appmod.ALLOW_UPLOADS = False
+    for mode in ("replay", "live"):
+        r = client.post("/upload", data={"analysis_mode": mode},
+                        files={"file": ("a.zip", b"PK", "application/zip")})
+        _assert_envelope(r, 403, "uploads_disabled")
+    assert "MAPLETRACE_ALLOW_UPLOADS" in r.json()["error"]["message"]
+    _assert_envelope(client.post("/upload", data={"analysis_mode": "turbo"},
+                                 files={"file": ("a.zip", b"PK", "application/zip")}), 400, "bad_analysis_mode")
+    assert not list(appmod._cases().iterdir()), "a refused upload leaves no case directory"
+
+
+def test_public_replay_only_gate_rejects_added_evidence(uploaded):
+    appmod, client, case_id = uploaded
+    before = appmod._read_json(appmod._cases() / case_id / "case.json")["uploads"]
+    appmod.ALLOW_UPLOADS = False
+    r = client.post(f"/cases/{case_id}/evidence", files={"file": ("more.zip", b"PK", "application/zip")})
+    _assert_envelope(r, 403, "uploads_disabled")
+    after = appmod._read_json(appmod._cases() / case_id / "case.json")["uploads"]
+    assert [u["stored"] for u in after] == [u["stored"] for u in before]
+
+
+def test_live_disabled_blocks_evidence_on_a_live_case(api):
+    appmod, client = api
+    appmod.ALLOW_LIVE = False  # uploads stay enabled; only recorded model work is refused
+    case_dir = appmod._cases() / "live-case"
+    case_dir.mkdir(parents=True)
+    appmod._write_json(case_dir / "case.json", {"caseId": "live-case", "title": "Live", "created": "2026-01-01T00:00:00Z",
+                                                "timezone": None, "llm": False, "analysis_mode": "live",
+                                                "uploads": [], "versions": [], "latest": None})
+    r = client.post("/cases/live-case/evidence", files={"file": ("more.zip", b"PK", "application/zip")})
+    _assert_envelope(r, 403, "live_disabled")
+    assert not (case_dir / "uploads").exists() and not (case_dir / "overrides.jsonl").exists()
+
+
 def test_health_reports_the_effective_policy_without_keys(api, monkeypatch):
     appmod, client = api
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-used")
     appmod.ALLOW_LIVE = False
+    appmod.ALLOW_UPLOADS = False
     h = client.get("/health").json()
     assert h["llmLive"] is False and h["policy"]["liveUploads"] is False
+    assert h["policy"]["uploads"] is False and h["policy"]["liveChat"] is False
     appmod.ALLOW_LIVE = True
+    appmod.ALLOW_UPLOADS = True
     h = client.get("/health").json()
     assert h["llmLive"] is True and h["policy"]["liveUploads"] is True
+    assert h["policy"]["uploads"] is True and h["policy"]["liveChat"] is True
     assert "sk-test" not in json.dumps(h)
 
 
-def test_demo_stays_reachable_with_a_token_and_live_disabled(api):
+def test_demo_stays_reachable_with_a_token_and_replay_only_policy(api):
     appmod, client = api
+    appmod.ALLOW_UPLOADS = False
     appmod.ALLOW_LIVE = False
     appmod.API_TOKEN = "deployment-token"
     r = client.post("/demo")
@@ -138,6 +179,37 @@ def test_chat_rate_limit_returns_the_error_envelope(api):
     for _ in range(2):
         assert client.post("/cases/x/chat", json={"message": "hi"}).status_code == 404
     _assert_envelope(client.post("/cases/x/chat", json={"message": "hi"}), 429, "rate_limited")
+
+
+def test_replay_only_chat_refuses_uncached_questions_even_with_a_key(uploaded, monkeypatch):
+    appmod, client, case_id = uploaded
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-used")
+    monkeypatch.setenv("MAPLETRACE_ALLOW_LIVE", "0")
+
+    st = client.get("/chat/status", params={"case_id": case_id}).json()
+    assert st["available"] is True and st["live"] is False and st["mode"] == "replay"
+    assert "replay-only" in st["reason"].lower()
+    _assert_envelope(client.post(f"/cases/{case_id}/chat", json={"message": "Who opened the door?"}),
+                     403, "replay_only")
+    assert client.get("/health").json()["policy"]["liveChat"] is False
+
+
+def test_demo_replays_recorded_answers_when_the_server_is_replay_only(api, monkeypatch):
+    appmod, client = api
+    appmod.ALLOW_UPLOADS = False
+    appmod.ALLOW_LIVE = False
+    # A key must not turn the public gate back on: the recorded answer still replays without a model call.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-used")
+    monkeypatch.setenv("MAPLETRACE_ALLOW_LIVE", "0")
+
+    assert client.post("/demo").json()["caseId"] == "kestrel-demo"
+    st = client.get("/chat/status", params={"case_id": "kestrel-demo"}).json()
+    assert st["mode"] == "replay" and st["live"] is False
+    recorded = [s for s in st["suggestions"] if s["recorded"]]
+    assert recorded, "the committed Kestrel chat cache must serve at least one suggested question"
+    r = client.post("/cases/kestrel-demo/chat", json={"message": recorded[0]["question"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["replayed"] is True and r.json()["message"]["content"]
 
 
 def test_proxy_mode_uses_the_last_forwarded_hop(api, monkeypatch):

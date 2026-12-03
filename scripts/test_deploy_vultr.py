@@ -194,9 +194,15 @@ class ApiPolicyConfigTests(unittest.TestCase):
     def setUp(self):
         self.compose = (Path(__file__).with_name('compose.vultr.yaml')).read_text()
 
-    def test_public_compose_disables_live_analysis(self):
+    def test_public_compose_is_replay_only(self):
+        self.assertRegex(self.compose, r'MAPLETRACE_ALLOW_UPLOADS:\s*\$\{MAPLETRACE_ALLOW_UPLOADS:-0\}')
         self.assertRegex(self.compose, r'MAPLETRACE_ALLOW_LIVE:\s*\$\{MAPLETRACE_ALLOW_LIVE:-0\}')
         self.assertRegex(self.compose, r'MAPLETRACE_TRUST_PROXY:\s*["\']1["\']')
+
+    def test_local_compose_keeps_uploads_and_live_work_enabled(self):
+        local = (Path(__file__).parent.parent / 'compose.yaml').read_text()
+        self.assertRegex(local, r'MAPLETRACE_ALLOW_UPLOADS:\s*\$\{MAPLETRACE_ALLOW_UPLOADS:-1\}')
+        self.assertRegex(local, r'MAPLETRACE_ALLOW_LIVE:\s*\$\{MAPLETRACE_ALLOW_LIVE:-1\}')
 
     def test_public_compose_bounds_billed_and_storage_heavy_writes(self):
         for name, default in (('MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN', 6),
@@ -207,7 +213,7 @@ class ApiPolicyConfigTests(unittest.TestCase):
         self.assertNotRegex(self.compose, r'MAPLETRACE_(CHAT|UPLOAD|DEMO)_RATE_LIMIT_PER_MIN:\s*["\']?0')
 
     def test_deployment_env_accepts_the_policy_settings(self):
-        for name in ('MAPLETRACE_ALLOW_LIVE', 'MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN',
+        for name in ('MAPLETRACE_ALLOW_UPLOADS', 'MAPLETRACE_ALLOW_LIVE', 'MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN',
                      'MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN', 'MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN'):
             with self.subTest(name=name):
                 self.assertIn(name, deploy.BACKEND_ENV_KEYS)

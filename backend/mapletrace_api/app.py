@@ -24,6 +24,7 @@ Run:  uvicorn mapletrace_api.app:app --reload --port 8000      (from backend/)
     POST /cases/{caseId}/overrides       record a correction -> re-analysis job
 
 Case data lives under $MAPLETRACE_DATA (default backend/data/cases/<caseId>/). Evidence is never modified.
+Public deployments are replay-only with MAPLETRACE_ALLOW_UPLOADS=0 and MAPLETRACE_ALLOW_LIVE=0 (backend/README.md).
 """
 
 from __future__ import annotations
@@ -90,9 +91,12 @@ def _env_limit(name: str, default: int) -> int:
         return max(0, int(default))
 
 
-# Public deployments must set MAPLETRACE_ALLOW_LIVE=0 so anonymous callers cannot start billed analysis
-# (scripts/compose.vultr.yaml does). Replay uploads, /demo and recorded chat answers stay free.
+# Public deployments must set MAPLETRACE_ALLOW_LIVE=0 so anonymous callers cannot start billed model work
+# (scripts/compose.vultr.yaml does). It gates live-mode uploads and chat recording; /demo, replay uploads
+# and recorded chat answers stay free. The public deployment also sets MAPLETRACE_ALLOW_UPLOADS=0, which
+# rejects every new upload while leaving the installed demo and its recorded answers readable.
 ALLOW_LIVE = _env_flag("MAPLETRACE_ALLOW_LIVE", True)
+ALLOW_UPLOADS = _env_flag("MAPLETRACE_ALLOW_UPLOADS", True)
 # Optional bearer token for mutating endpoints. /demo stays public so the demo entry point keeps working.
 API_TOKEN = (os.environ.get("MAPLETRACE_API_TOKEN") or "").strip()
 # Caddy appends the client address to X-Forwarded-For; trust the last hop only behind a known proxy.
@@ -409,9 +413,11 @@ def _scalar(v) -> bool:
 def health():
     # llmLive: a key is configured *and* this server allows billed live uploads.
     # models: the resolved provider:model per role (never keys), and whether each could call its provider live.
-    # policy: effective abuse controls, so operators and clients can see why live uploads are refused.
+    # policy: effective abuse controls, so operators and clients can see why writes or live work are refused.
     return {"ok": True, "time": _now(), "llmLive": INVESTIGATOR.live() and ALLOW_LIVE, "models": models.summary(),
-            "policy": {"liveUploads": ALLOW_LIVE, "tokenRequired": bool(API_TOKEN),
+            "policy": {"uploads": ALLOW_UPLOADS, "liveUploads": ALLOW_LIVE,
+                       "liveChat": ALLOW_LIVE and chat_service.live(),
+                       "tokenRequired": bool(API_TOKEN),
                        "chatRateLimitPerMinute": CHAT_LIMITER.per_minute,
                        "uploadRateLimitPerMinute": UPLOAD_LIMITER.per_minute}}
 
@@ -427,6 +433,9 @@ async def upload(request: Request, background: BackgroundTasks, file: UploadFile
     analysis_mode = (analysis_mode or "").strip().lower() or "replay"
     if analysis_mode not in ("replay", "live"):
         raise ApiError(400, "bad_analysis_mode", "analysis_mode must be 'replay' or 'live'")
+    if not ALLOW_UPLOADS:
+        raise ApiError(403, "uploads_disabled", "this deployment does not accept new uploads; open the demo case "
+                                                "instead, or ask the operator to set MAPLETRACE_ALLOW_UPLOADS=1")
     if analysis_mode == "live" and not ALLOW_LIVE:
         raise ApiError(403, "live_disabled", "live (billed) analysis is disabled on this server; use "
                                              "analysis_mode=replay, or ask the operator to set MAPLETRACE_ALLOW_LIVE=1")
@@ -825,9 +834,13 @@ def add_override(case_id: str, body: OverrideIn, request: Request, background: B
     case_dir = _case_dir(case_id)
     if body.action not in history.ACTIONS:
         raise ApiError(400, "bad_action", f"action must be one of {sorted(history.ACTIONS)}")
+    meta = _read_json(case_dir / "case.json")
+    if not ALLOW_LIVE and meta.get("analysis_mode") == "live":
+        # Re-analysis of a live case records fresh model responses: billed work the public policy forbids.
+        raise ApiError(403, "live_disabled", "this deployment does not re-analyse live cases; overrides are disabled "
+                                             "for them")
     entry = history.append_override(case_dir / "overrides.jsonl", body.target_key, body.action, body.value, body.note,
                                     body.investigator)
-    meta = _read_json(case_dir / "case.json")
     job_id = None
     if meta.get("latest") is not None:
         v = meta["versions"][meta["latest"]]
@@ -858,7 +871,15 @@ def _reanalyse(job_id: str, case_id: str, v: dict) -> None:
 @app.post("/cases/{case_id}/evidence")
 async def add_evidence(case_id: str, request: Request, background: BackgroundTasks, file: UploadFile = File(...)):
     _guard(request, UPLOAD_LIMITER)
+    if not ALLOW_UPLOADS:
+        raise ApiError(403, "uploads_disabled", "this deployment does not accept new evidence; open the demo case "
+                                                "instead")
     case_dir = _case_dir(case_id)
+    meta = _read_json(case_dir / "case.json")
+    if not ALLOW_LIVE and meta.get("analysis_mode") == "live":
+        # Adding evidence re-analyses the case, which for a live case records new model responses.
+        raise ApiError(403, "live_disabled", "this deployment does not re-analyse live cases; added evidence is "
+                                             "disabled for them")
     # A unique stored name means concurrent requests cannot overwrite each other's evidence. The number is not
     # needed for display: _combined_zip uses the stem only as the folder prefix inside the combined archive.
     stored = f"upload_{uuid.uuid4().hex[:12]}.zip"

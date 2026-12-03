@@ -251,19 +251,22 @@ uvicorn mapletrace_api.app:app --port 8000      # CORS allows localhost:5173 and
 | GET | `/health` | Liveness check (used by Docker); `llmLive` is true when the investigator provider's key allows `analysis_mode=live`; `models: {role: {model: "provider:model", live}}` (no keys) |
 | GET | `/cases/{caseId}/trace?after=N` | Run trace events (ingestion and analysis) with a replay clock, readable while the job runs: `{status, timing, events, next}`. See [`TRACE.md`](TRACE.md) |
 | GET | `/chat/status?case_id=` | Case chat availability, mode (`live` with a key, `replay` without) and suggested questions with a `recorded` flag. See [`frontend/CHAT.md`](../frontend/CHAT.md) |
-| POST | `/cases/{caseId}/chat` (`{message, thread_id?}`) | Cited answer `{thread_id, message: {role, content, evidence_status, citations, summary, observations, inference, unknowns}, suggested, replayed, model_calls}`. `503 needs_api_key` when the answer is not recorded and no key is set. See [`frontend/CHAT.md`](../frontend/CHAT.md) |
+| POST | `/cases/{caseId}/chat` (`{message, thread_id?}`) | Cited answer `{thread_id, message: {role, content, evidence_status, citations, summary, observations, inference, unknowns}, suggested, replayed, model_calls}`. `503 needs_api_key` when the answer is not recorded and no key is set; `403 replay_only` when the server disables live model work (`MAPLETRACE_ALLOW_LIVE=0`). See [`frontend/CHAT.md`](../frontend/CHAT.md) |
 | GET / POST | `/cases/{caseId}/overrides` | Read or record investigator corrections (`dismiss`, `confirm`, `set_status`, `set_label`, `note`, `reject_link`) |
 
 Errors are always `{"error": {"code", "message"}}`, including framework 404s (`not_found`), request validation (`validation_error`, 422) and unexpected faults (`internal`, 500; the detail is logged server-side and never returned). Uploads are capped at `MAPLETRACE_MAX_UPLOAD_MB` (default 100). LLM models are set per role; see [Choosing models](#choosing-models). Case data lives under `$MAPLETRACE_DATA/cases/<caseId>/` (default `backend/data/`): uploads, numbered ingestion and analysis versions, and `overrides.jsonl`.
 
 **Abuse controls.** Because the public deployment has no accounts, the API bounds expensive work by default:
 
-- `MAPLETRACE_ALLOW_LIVE` (`1`/`0`, default `1`): when `0`, `POST /upload` with `analysis_mode=live` returns `403 live_disabled`. Replay uploads, `POST /demo` and recorded chat answers keep working without a key. The Vultr deployment sets it to `0`; enable it only for a trusted deployment.
+- `MAPLETRACE_ALLOW_UPLOADS` (`1`/`0`, default `1`): when `0`, every `POST /upload` and `POST /cases/{id}/evidence` returns `403 uploads_disabled`, whatever the analysis mode. `POST /demo` and every read route keep working, so a public deployment can serve the committed Kestrel demo and its recorded answers without accepting new data. The Vultr deployment sets it to `0`.
+- `MAPLETRACE_ALLOW_LIVE` (`1`/`0`, default `1`): when `0`, billed model work is refused. `POST /upload` with `analysis_mode=live` returns `403 live_disabled`, chat records nothing (an uncached question returns `403 replay_only`; recorded answers still replay), and overrides or added evidence on a live-analysis case return `403 live_disabled` because their re-analysis would record new responses. The Vultr deployment sets it to `0`.
 - `MAPLETRACE_API_TOKEN` (optional): when set, mutating endpoints (`/upload`, `/cases/{id}/chat`, `/cases/{id}/evidence`, `/cases/{id}/overrides`) require `Authorization: Bearer <token>`. `POST /demo` stays public so the demo entry point keeps working.
 - `MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN` (default 60), `MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN` (default 30) and `MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN` (default 12): per-client sliding windows; `0` disables a limit and an exceeded limit returns `429 rate_limited`. The public deployment uses 6/10/6. Limits are in-process, so they reset on restart and do not span replicas.
 - `MAPLETRACE_TRUST_PROXY` (default `0`): with a known reverse proxy, take the client address from the last `X-Forwarded-For` hop. The Vultr compose enables it because Caddy is the only public entry point.
-- `GET /health` adds `policy: {liveUploads, tokenRequired, chatRateLimitPerMinute, uploadRateLimitPerMinute}` (never keys); its `llmLive` is true only when a key is configured *and* live uploads are allowed.
+- `GET /health` adds `policy: {uploads, liveUploads, liveChat, tokenRequired, chatRateLimitPerMinute, uploadRateLimitPerMinute}` (never keys); its `llmLive` is true only when a key is configured *and* live work is allowed.
 - `GET /status/{jobId}` returns the run summary without `out_dir`; no absolute server paths are exposed.
+
+With `MAPLETRACE_ALLOW_UPLOADS=0`, existing cases stay readable: the allow flags bound new data, writes and model cost, not read access. Keep only fictional data on a public instance.
 
 ### Board fields
 

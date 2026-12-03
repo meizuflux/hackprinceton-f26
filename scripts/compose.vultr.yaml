@@ -8,8 +8,10 @@ services:
       MAPLETRACE_DATA: /data
       MAPLETRACE_MAX_UPLOAD_MB: "100"
       MAPLETRACE_CORS: ${MAPLETRACE_CORS:-}
-      # Public deployment: never let an anonymous caller start billed live analysis. /demo and replay
-      # uploads keep working; set MAPLETRACE_ALLOW_LIVE=1 only for a trusted, non-public deployment.
+      # Public deployment: replay-only. No new uploads (replay or live) and no billed model work; /demo,
+      # the installed case and its recorded chat answers keep working. Set these to 1 only for a trusted,
+      # non-public deployment.
+      MAPLETRACE_ALLOW_UPLOADS: ${MAPLETRACE_ALLOW_UPLOADS:-0}
       MAPLETRACE_ALLOW_LIVE: ${MAPLETRACE_ALLOW_LIVE:-0}
       # Caddy is the only public entry point and appends the observed client address to X-Forwarded-For.
       MAPLETRACE_TRUST_PROXY: "1"

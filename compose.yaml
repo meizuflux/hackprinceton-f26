@@ -9,8 +9,9 @@ services:
       MAPLETRACE_DATA: /data
       MAPLETRACE_MAX_UPLOAD_MB: "100"
       MAPLETRACE_CORS: http://localhost:5173,http://127.0.0.1:5173
-      # Local loopback deployment: live uploads may use a key from the environment. The public
-      # deployment (scripts/compose.vultr.yaml) sets this to 0 and adds per-client rate limits.
+      # Local loopback deployment: uploads and live model work may use a key from the environment.
+      # The public deployment (scripts/compose.vultr.yaml) sets uploads and live work to 0.
+      MAPLETRACE_ALLOW_UPLOADS: ${MAPLETRACE_ALLOW_UPLOADS:-1}
       MAPLETRACE_ALLOW_LIVE: ${MAPLETRACE_ALLOW_LIVE:-1}
       MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN: ${MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN:-60}
       MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN: ${MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN:-30}
