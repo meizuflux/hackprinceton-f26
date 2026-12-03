@@ -11,22 +11,13 @@
     "Segoe UI",
     Roboto,
     sans-serif;
-  overflow-x: hidden;
+  overflow-x: clip;
   position: relative;
 }
 
 .landing-viewport ::selection {
   background: var(--brand-400);
   color: var(--brand-ink);
-}
-
-.landing-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
 }
 
 /* ── Top navigation ─────────────────────────────────────────────── */
@@ -84,10 +75,8 @@
   gap: 12px;
 }
 
-.landing-nav-btn {
-  min-height: 38px;
-  padding: 8px 16px;
-  font-size: 13px;
+.landing-nav-projects {
+  white-space: nowrap;
 }
 
 /* ── Demo failure alert ─────────────────────────────────────────── */
@@ -139,7 +128,7 @@
 .landing-section {
   padding: clamp(64px, 8vw, 104px) 0;
   border-bottom: 1px solid var(--line);
-  scroll-margin-top: 48px;
+  scroll-margin-top: 84px;
 }
 
 .landing-section-header {
@@ -217,7 +206,7 @@
   line-height: 1.65;
   color: var(--muted);
   margin: 0 0 32px;
-  max-width: 52ch;
+  max-width: 50ch;
   text-wrap: pretty;
 }
 
@@ -236,15 +225,19 @@
 }
 
 .landing-hero-note {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: flex-start;
   gap: 7px;
   margin: 14px 0 0;
+  max-width: 56ch;
   font-size: 13px;
+  line-height: 1.5;
   color: var(--muted);
 }
 
 .landing-hero-note svg {
+  flex: none;
+  margin-top: 3px;
   color: #8796a6;
 }
 
@@ -453,7 +446,7 @@
     "num title detail";
   column-gap: clamp(16px, 3vw, 40px);
   row-gap: 8px;
-  padding: 24px 0;
+  padding: 22px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -491,381 +484,59 @@
   color: #8fa0b2;
 }
 
-/* ── Contradiction example ──────────────────────────────────────── */
-.dispute {
-  max-width: 1040px;
-}
-
-.dispute-records {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: stretch;
-}
-
-.dispute-record {
-  padding: clamp(20px, 3vw, 28px);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.dispute-cite {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 18px;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 12px;
-  color: var(--brand-text);
-}
-
-.dispute-kind {
-  font-family: "DM Sans", sans-serif;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.dispute-time {
-  margin: 0 0 10px;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: clamp(26px, 2.6vw, 32px);
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-}
-
-.dispute-time span {
-  margin-left: 6px;
-  font-family: "DM Sans", sans-serif;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.dispute-record h3 {
-  margin: 0 0 10px;
-  font-size: 17px;
-  font-weight: 550;
-  line-height: 1.4;
-  color: var(--text);
-  text-wrap: balance;
-}
-
-.dispute-meta {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-
-.dispute-gap {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: clamp(88px, 9vw, 120px);
-}
-
-.dispute-gap::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  border-top: 2px solid #b3262f;
-}
-
-.dispute-gap span {
-  position: relative;
-  padding: 3px 9px;
-  border: 1px solid #b3262f;
-  border-radius: 99px;
-  background: var(--surface);
-  color: #f09a9f;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.dispute-reading {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: clamp(24px, 4vw, 56px);
-  margin-top: clamp(28px, 4vw, 40px);
-}
-
-.dispute-subhead {
-  margin: 0 0 12px;
-  font-size: 15px;
-  font-weight: 550;
-  color: var(--text);
-}
-
-.dispute-reasons {
-  margin: 0;
-  padding-left: 18px;
-  display: grid;
-  gap: 8px;
-  font-size: 14.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-
-.dispute-reasons li::marker {
-  color: #6f8194;
-}
-
-.dispute-note {
-  align-self: start;
-  margin: 0;
-  padding-top: 14px;
-  border-top: 1px solid var(--chrome-border);
-  font-size: 14.5px;
-  line-height: 1.6;
-  color: var(--muted);
-}
-
-.dispute-note strong {
-  color: var(--text);
-}
-
-/* ── Evidence table ─────────────────────────────────────────────── */
-.evidence-table {
-  width: 100%;
-  max-width: 640px;
-  border-collapse: collapse;
-  font-size: 14.5px;
-}
-
-.evidence-table th,
-.evidence-table td {
-  padding: 11px 0;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  font-weight: 400;
-}
-
-.evidence-table thead th {
-  padding-top: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.evidence-table tbody th {
-  color: var(--text);
-}
-
-.evidence-table td,
-.evidence-table thead th:not(:first-child) {
-  width: 7.5rem;
-  text-align: right;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-
-.evidence-table thead th:not(:first-child) {
-  font-family: inherit;
-  font-size: 12px;
-}
-
-/* ── Principles ─────────────────────────────────────────────────── */
-.principles-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(24px, 4vw, 48px);
-}
-
-.principle {
-  padding-top: 18px;
-  border-top: 1px solid var(--chrome-border);
-}
-
-.principle h3 {
-  margin: 0 0 10px;
-  font-size: 17px;
-  font-weight: 550;
-  color: var(--text);
-}
-
-.principle p {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.6;
-  color: var(--muted);
-  max-width: 44ch;
-}
-
 /* ── Kestrel case ───────────────────────────────────────────────── */
-.case-study-banner {
+.landing-kestrel-section {
+  border-bottom: 0;
+}
+
+.kestrel-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
+  align-items: start;
+  gap: clamp(28px, 5vw, 64px);
+  padding: clamp(28px, 4vw, 44px);
   background: #161d25;
   border: 1px solid var(--line);
   border-radius: 8px;
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(300px, 1fr);
-  overflow: hidden;
 }
 
-.case-study-content {
-  padding: clamp(28px, 4vw, 44px);
-  display: flex;
-  flex-direction: column;
+.kestrel-copy {
+  min-width: 0;
 }
 
-.case-study-title {
-  font:
-    400 clamp(28px, 3vw, 38px)/1.15 "Newsreader",
-    Georgia,
-    serif;
-  letter-spacing: -0.02em;
-  color: var(--text);
-  margin: 0 0 14px;
+.kestrel-copy .landing-section-title {
+  margin-bottom: 14px;
 }
 
-.case-study-summary {
+.kestrel-premise {
+  margin: 0;
+  max-width: 62ch;
   font-size: 15px;
   line-height: 1.65;
   color: var(--muted);
-  margin: 0 0 28px;
-  max-width: 58ch;
+  text-wrap: pretty;
 }
 
-.case-study-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 40px;
-  margin: 0 0 32px;
-}
-
-.stat-item {
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 2px;
-}
-
-.stat-item dd {
-  margin: 0;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 24px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-}
-
-.stat-item dt {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.case-study-actions {
-  margin-top: auto;
-}
-
-.case-study-preview-box {
-  background: #11171e;
-  border-left: 1px solid #283443;
-  padding: clamp(24px, 3.5vw, 36px);
-}
-
-.preview-box-header {
-  margin: 0 0 20px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.case-events-timeline {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.case-events-timeline li {
-  position: relative;
-  padding-left: 18px;
-  border-left: 2px solid var(--chrome-border);
-}
-
-.case-events-timeline li::before {
-  content: "";
-  position: absolute;
-  left: -5px;
-  top: 4px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #6f8194;
-}
-
-.case-events-timeline li:has(.highlight-text)::before {
-  background: var(--amber);
-}
-
-.event-time {
-  display: block;
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 11px;
-  color: #9babbb;
-  margin-bottom: 3px;
-}
-
-.case-events-timeline p {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--text);
-}
-
-/* ── Closing call to action ─────────────────────────────────────── */
-.landing-bottom-cta {
-  padding: clamp(72px, 10vw, 120px) 0 clamp(64px, 8vw, 96px);
-}
-
-.bottom-cta-container {
-  max-width: 720px;
-  margin: 0 auto;
-  text-align: center;
-}
-
-.bottom-cta-title {
-  font:
-    400 clamp(36px, 4.6vw, 54px)/1.1 "Newsreader",
-    Georgia,
-    serif;
-  letter-spacing: -0.025em;
-  color: var(--text);
-  margin: 0 0 16px;
-  text-wrap: balance;
-}
-
-.bottom-cta-lead {
-  font-size: clamp(16px, 1.3vw, 18px);
+.kestrel-note {
+  padding-top: 14px;
+  border-top: 1px solid var(--chrome-border);
+  font-size: 13.5px;
   line-height: 1.6;
   color: var(--muted);
-  margin: 0 auto 32px;
+}
+
+.kestrel-note p {
+  margin: 0;
   max-width: 48ch;
-  text-wrap: balance;
 }
 
-.bottom-cta-buttons {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 28px;
+.kestrel-note p + p {
+  margin-top: 10px;
 }
 
-.cta-large-btn {
-  min-height: 50px;
-  padding: 13px 26px;
-  font-size: 15px;
-}
-
-.synthetic-disclosure {
-  margin: 0 auto;
-  max-width: 56ch;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--muted);
-  text-wrap: balance;
+.kestrel-note strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* ── Footer ─────────────────────────────────────────────────────── */
@@ -906,28 +577,16 @@
   margin-bottom: 2px;
 }
 
-.footer-link-btn {
-  background: transparent;
-  border: 0;
-  padding: 0;
+.footer-link {
   color: var(--text);
   font-size: 13px;
-  text-align: left;
-  cursor: pointer;
+  line-height: 1.4;
   transition: color 0.15s ease;
 }
 
-.footer-link-btn:hover {
+.footer-link:hover,
+.footer-link:focus-visible {
   color: var(--brand-text);
-}
-
-.footer-link-off {
-  font-size: 13px;
-  color: #8796a6;
-}
-
-.footer-link-off span {
-  font-size: 12px;
 }
 
 .footer-kbd-item {
@@ -959,12 +618,12 @@
   .hero-pinboard-showcase {
     max-width: 680px;
   }
-  .case-study-banner {
+  .kestrel-panel {
     grid-template-columns: 1fr;
+    gap: 28px;
   }
-  .case-study-preview-box {
-    border-left: 0;
-    border-top: 1px solid #283443;
+  .kestrel-note {
+    max-width: 60ch;
   }
 }
 
@@ -978,25 +637,6 @@
       "num title"
       "num body"
       "num detail";
-  }
-  .dispute-records {
-    grid-template-columns: 1fr;
-  }
-  .dispute-gap {
-    width: auto;
-    height: 52px;
-  }
-  .dispute-gap::before {
-    left: 50%;
-    right: auto;
-    top: 0;
-    bottom: 0;
-    border-top: 0;
-    border-left: 2px solid #b3262f;
-  }
-  .dispute-reading,
-  .principles-grid {
-    grid-template-columns: 1fr;
   }
   .landing-footer-inner {
     grid-template-columns: 1fr;
