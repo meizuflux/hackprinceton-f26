@@ -188,5 +188,30 @@ class DeployTests(unittest.TestCase):
             deploy.backup_config('http://example.org', 'backup-bucket', 'key', 'secret')
 
 
+class ApiPolicyConfigTests(unittest.TestCase):
+    """The public deployment must not expose anonymous billed work (report finding 2)."""
+
+    def setUp(self):
+        self.compose = (Path(__file__).with_name('compose.vultr.yaml')).read_text()
+
+    def test_public_compose_disables_live_analysis(self):
+        self.assertRegex(self.compose, r'MAPLETRACE_ALLOW_LIVE:\s*\$\{MAPLETRACE_ALLOW_LIVE:-0\}')
+        self.assertRegex(self.compose, r'MAPLETRACE_TRUST_PROXY:\s*["\']1["\']')
+
+    def test_public_compose_bounds_billed_and_storage_heavy_writes(self):
+        for name, default in (('MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN', 6),
+                              ('MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN', 10),
+                              ('MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN', 6)):
+            with self.subTest(name=name):
+                self.assertRegex(self.compose, rf'{name}:\s*\$\{{{name}:-{default}\}}')
+        self.assertNotRegex(self.compose, r'MAPLETRACE_(CHAT|UPLOAD|DEMO)_RATE_LIMIT_PER_MIN:\s*["\']?0')
+
+    def test_deployment_env_accepts_the_policy_settings(self):
+        for name in ('MAPLETRACE_ALLOW_LIVE', 'MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN',
+                     'MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN', 'MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN'):
+            with self.subTest(name=name):
+                self.assertIn(name, deploy.BACKEND_ENV_KEYS)
+
+
 if __name__ == '__main__':
     unittest.main()

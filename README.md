@@ -28,7 +28,7 @@
 </p>
 
 > [!NOTE]
-> MapleTrace is a HackPrinceton Fall 2026 prototype. All case data is fictional, and the live site has no accounts or authentication, so upload fictional data only.
+> MapleTrace is a HackPrinceton Fall 2026 prototype. All case data is fictional, and the live site has no accounts or authentication, so upload fictional data only. The deployed API refuses billed live analysis and rate-limits chat, uploads and demo installs; see [the deployment notes](scripts/README.md).
 
 ## What it is
 
