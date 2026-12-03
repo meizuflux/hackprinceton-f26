@@ -32,6 +32,22 @@ def api(tmp_path, monkeypatch):
     return appmod, TestClient(appmod.app)
 
 
+@pytest.fixture()
+def read_only_api(tmp_path, monkeypatch):
+    """The public Vultr posture: MAPLETRACE_READ_ONLY on, every other policy flag at its default."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("MAPLETRACE_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("MAPLETRACE_READ_ONLY", "1")
+    for name in ("MAPLETRACE_ALLOW_UPLOADS", "MAPLETRACE_ALLOW_LIVE", "MAPLETRACE_API_TOKEN",
+                 "MAPLETRACE_TRUST_PROXY", "MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN",
+                 "MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN", "MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN"):
+        monkeypatch.delenv(name, raising=False)
+    import mapletrace_api.app as appmod
+    importlib.reload(appmod)
+    return appmod, TestClient(appmod.app)
+
+
 @pytest.fixture(scope="module")
 def sample_zip(tmp_path_factory):
     from make_sample_case import build
@@ -148,6 +164,7 @@ def test_health_reports_the_effective_policy_without_keys(api, monkeypatch):
     h = client.get("/health").json()
     assert h["llmLive"] is False and h["policy"]["liveUploads"] is False
     assert h["policy"]["uploads"] is False and h["policy"]["liveChat"] is False
+    assert h["policy"]["readOnly"] is False
     appmod.ALLOW_LIVE = True
     appmod.ALLOW_UPLOADS = True
     h = client.get("/health").json()
@@ -210,6 +227,58 @@ def test_demo_replays_recorded_answers_when_the_server_is_replay_only(api, monke
     r = client.post("/cases/kestrel-demo/chat", json={"message": recorded[0]["question"]})
     assert r.status_code == 200, r.text
     assert r.json()["replayed"] is True and r.json()["message"]["content"]
+
+
+def test_read_only_rejects_analyst_mutations_and_hides_the_docs(read_only_api):
+    appmod, client = read_only_api
+    h = client.get("/health").json()
+    assert h["policy"]["readOnly"] is True
+    assert h["policy"]["uploads"] is False and h["policy"]["liveUploads"] is False
+    assert h["policy"]["liveChat"] is False
+
+    for mode in ("replay", "live"):
+        _assert_envelope(client.post("/upload", data={"analysis_mode": mode},
+                                     files={"file": ("a.zip", b"PK", "application/zip")}), 403, "read_only")
+    _assert_envelope(client.post("/cases/no-such-case/evidence", files={"file": ("more.zip", b"PK", "application/zip")}),
+                     403, "read_only")
+    _assert_envelope(client.post("/cases/no-such-case/overrides",
+                                 json={"target_key": "k", "action": "dismiss"}), 403, "read_only")
+    assert not list(appmod._cases().iterdir())
+
+    unknown = client.get("/nope")
+    for path in ("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"):
+        r = client.get(path)
+        assert r.status_code == 404 and r.json() == unknown.json(), "the docs leave no trace of their own"
+    assert client.get("/cases").status_code == 200 and client.get("/health").status_code == 200
+
+
+def test_read_only_serves_the_demo_and_recorded_answers_with_a_key(read_only_api, monkeypatch):
+    _, client = read_only_api
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-used")
+
+    assert client.post("/demo").json()["caseId"] == "kestrel-demo"
+    assert client.get("/cases/kestrel-demo").status_code == 200
+    st = client.get("/chat/status", params={"case_id": "kestrel-demo"}).json()
+    assert st["mode"] == "replay" and st["live"] is False
+    recorded = [s for s in st["suggestions"] if s["recorded"]]
+    assert recorded
+    r = client.post("/cases/kestrel-demo/chat", json={"message": recorded[0]["question"]})
+    assert r.status_code == 200 and r.json()["replayed"] is True
+    _assert_envelope(client.post("/cases/kestrel-demo/chat", json={"message": "Who opened the door?"}),
+                     403, "replay_only")
+    assert client.get("/health").json()["policy"]["liveChat"] is False, "a key cannot re-open public billing"
+
+
+def test_local_development_keeps_the_docs_and_mutations(api):
+    _, client = api
+    assert client.get("/docs").status_code == 200
+    assert client.get("/openapi.json").status_code == 200
+    bad = client.post("/upload", files={"file": ("a.zip", b"not a zip", "application/zip")})
+    _assert_envelope(bad, 400, "not_a_zip")
+    _assert_envelope(client.post("/cases/no-such-case/overrides",
+                                 json={"target_key": "k", "action": "dismiss"}), 404, "case_not_found")
+    _assert_envelope(client.post("/cases/no-such-case/evidence",
+                                 files={"file": ("more.zip", b"PK", "application/zip")}), 404, "case_not_found")
 
 
 def test_proxy_mode_uses_the_last_forwarded_hop(api, monkeypatch):

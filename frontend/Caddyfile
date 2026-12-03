@@ -1,6 +1,27 @@
 {$MAPLETRACE_DOMAIN::80} {
 	root * /srv
 
+	# Security headers on every response of the public demo.
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Strict-Transport-Security "max-age=31536000"
+	}
+
+	# The page policy covers the frontend only: /api serves the evidence originals, which the
+	# backend answers with its own Content-Security-Policy (sandbox), and the app frames inline
+	# PDFs from /api in an iframe. fonts.googleapis.com serves the one @import stylesheet
+	# (frontend/src/styles.css) and fonts.gstatic.com the font files it references; 'unsafe-inline'
+	# styles are required for React's inline style attributes and the injected stylesheets.
+	# Verified against the production bundle: no eval, no workers, no websockets, no external
+	# origins beyond those two font hosts.
+	@frontend not path /api/*
+	header @frontend {
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; form-action 'self'"
+	}
+
 	handle /health {
 		respond "ok" 200
 	}
