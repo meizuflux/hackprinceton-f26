@@ -121,6 +121,7 @@ import { replayRequested, requestReplay } from "./replay/intent";
 import { RUN_PANEL_EVENT } from "./replay/ReplayHud";
 import { useStoryMorph } from "./replay/useStoryMorph";
 import { UploadConfirm, type AnalysisMode } from "./onboarding/UploadConfirm";
+import { uploadErrorMessage } from "./onboarding/upload-error";
 import { UPLOADS_ENABLED, UPLOADS_OFF_REASON } from "./config";
 import {
   Landing,
@@ -1882,13 +1883,7 @@ export default function App() {
       setJobId(result.jobId);
       setUploadedCaseId(result.caseId ?? null);
     } catch (e) {
-      setError(
-        isApiError(e, "needs_api_key")
-          ? "Live analysis needs an Anthropic API key on the server. Choose the free replay instead, or ask the server owner to configure a key."
-          : e instanceof Error
-            ? e.message
-            : "Upload failed. Try again.",
-      );
+      setError(uploadErrorMessage(e));
       setUploading(false);
     }
   }
