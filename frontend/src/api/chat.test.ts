@@ -1,8 +1,41 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatApi, ChatRequestError } from "./chat";
+import { chatApi, ChatRequestError, resolveChatBase } from "./chat";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("chat base URL", () => {
+  it("treats a backend origin as the /api prefix", () => {
+    const base = resolveChatBase(
+      "http://127.0.0.1:8000",
+      undefined,
+      "development",
+    );
+    const url = `${base}/chat/status?case_id=case-123`;
+    expect(url).toBe("http://127.0.0.1:8000/api/chat/status?case_id=case-123");
+    expect(url.match(/\/api(?=\/)/g)).toHaveLength(1);
+  });
+
+  it("keeps exactly one /api when the prefix already has it", () => {
+    for (const configured of [
+      "http://127.0.0.1:8000/api",
+      "http://127.0.0.1:8000/api/",
+      "/api/",
+    ]) {
+      const base = resolveChatBase(configured, undefined, "production");
+      expect(base.endsWith("/api")).toBe(true);
+      expect(base.match(/\/api(?=\/|$)/g)).toHaveLength(1);
+    }
+  });
+
+  it("follows the shared API base when no chat base is set", () => {
+    expect(resolveChatBase(undefined, undefined, "development")).toBe("/api");
+    expect(
+      resolveChatBase(undefined, "http://127.0.0.1:8000", "production"),
+    ).toBe("http://127.0.0.1:8000/api");
+    expect(resolveChatBase(undefined, "/api", "production")).toBe("/api");
+  });
 });
 
 describe("chat API adapter", () => {
