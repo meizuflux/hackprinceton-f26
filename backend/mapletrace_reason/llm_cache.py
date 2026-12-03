@@ -34,9 +34,11 @@ import hashlib
 import json
 import threading
 import time
+import warnings
 from pathlib import Path
 from typing import Any, Literal, Optional, Sequence
 
+from langchain_core._api import LangChainBetaWarning
 from langchain_core.caches import BaseCache
 from langchain_core.load import dumps, loads
 from langchain_core.messages import AIMessage
@@ -49,6 +51,8 @@ Mode = Literal["record", "replay"]
 # not depend on LangChain's changing default allowlist (`loads` warns that it will no longer allow everything by
 # default); an entry carrying any other class now fails loudly instead of being revived implicitly.
 CACHE_OBJECTS = [AIMessage, ChatGeneration]
+# Serializes warnings.catch_warnings(), which copies and restores the process-wide warnings filter list.
+_WARNINGS_LOCK = threading.Lock()
 
 # $ per million tokens, keyed by the model label the recording uses (`models.ModelSpec.label`: the bare name for
 # Anthropic models, `provider:model` otherwise). Only models priced in backend/LLM_COSTS.md are listed: pricing a
@@ -169,7 +173,11 @@ class ReplayCache(BaseCache):
                 self.misses += 1
                 self._started[(threading.get_ident(), key)] = time.monotonic()
         if raw is not None:
-            gens = loads(raw, allowed_objects=CACHE_OBJECTS)
+            # `loads` is @beta()-decorated and emits LangChainBetaWarning regardless of allowlist; suppress only
+            # that notice around this call while keeping the explicit CACHE_OBJECTS allowlist enforced.
+            with _WARNINGS_LOCK, warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=LangChainBetaWarning)
+                gens = loads(raw, allowed_objects=CACHE_OBJECTS)
             if self.listener:
                 self.listener({"tag": tag, "replayed": True, "generations": gens, "latency_ms": latency, "key": key})
             return gens

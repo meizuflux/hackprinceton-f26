@@ -26,32 +26,29 @@ jobs:
   frontend:
     name: Frontend (test and build)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
-      - run: bun run --bun test
-      - run: bun run --bun build
+          bun-version: 1.4.4 # matches frontend/package.json packageManager
+      - run: make frontend-install
+      - run: make frontend-test
+      - run: make frontend-build
 
   backend:
     name: Backend (tests)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
           enable-cache: true
-      - run: uv sync --locked
-      - run: uv run --locked python -m pytest -q tests
+      # tests/test_vision.py records video frames with an ffmpeg binary
+      # (mapletrace_reason/vision.py); never PyAV, which changes cache keys.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: make backend-install
+      - run: make backend-test
 
   deployment-scripts:
     name: Deployment scripts
