@@ -8,6 +8,17 @@ services:
       MAPLETRACE_DATA: /data
       MAPLETRACE_MAX_UPLOAD_MB: "100"
       MAPLETRACE_CORS: ${MAPLETRACE_CORS:-}
+      # Public deployment: replay-only. No new uploads (replay or live) and no billed model work; /demo,
+      # the installed case and its recorded chat answers keep working. Set these to 1 only for a trusted,
+      # non-public deployment.
+      MAPLETRACE_ALLOW_UPLOADS: ${MAPLETRACE_ALLOW_UPLOADS:-0}
+      MAPLETRACE_ALLOW_LIVE: ${MAPLETRACE_ALLOW_LIVE:-0}
+      # Caddy is the only public entry point and appends the observed client address to X-Forwarded-For.
+      MAPLETRACE_TRUST_PROXY: "1"
+      # Per-client, per-minute limits on the billed and storage-heavy writes (0 disables a limit).
+      MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN: ${MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN:-6}
+      MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN: ${MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN:-10}
+      MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN: ${MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN:-6}
       MAPLETRACE_INVESTIGATOR_MODEL: ${MAPLETRACE_INVESTIGATOR_MODEL:-${MAPLETRACE_LLM_MODEL:-anthropic:claude-sonnet-5-5}}
       MAPLETRACE_CHAT_MODEL: ${MAPLETRACE_CHAT_MODEL:-}
       MAPLETRACE_VISION_MODEL: ${MAPLETRACE_VISION_MODEL:-}
