@@ -1714,6 +1714,7 @@ export default function App() {
   const [projects, setProjects] = useState<SessionProject[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+  const [failedCaseId, setFailedCaseId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -1721,6 +1722,9 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const routeCaseId = route.kind === "case" ? route.caseId : undefined;
+  const markCaseFailed = useCallback(() => {
+    if (routeCaseId) setFailedCaseId(routeCaseId);
+  }, [routeCaseId]);
   const caseQuery = useQuery({
     queryKey: ["case", routeCaseId ?? "latest"],
     queryFn: () => api.getCase(routeCaseId),
@@ -1732,7 +1736,9 @@ export default function App() {
       count < 2 && (!isApiError(error) || error.status >= 500),
     // A case opened while its import still runs becomes loadable when it finishes.
     refetchInterval: (query) =>
-      isApiError(query.state.error, "not_ready") ? 1500 : false,
+      isApiError(query.state.error, "not_ready") && routeCaseId !== failedCaseId
+        ? 1500
+        : false,
   });
   const healthQuery = useQuery({
     queryKey: ["health"],
@@ -2024,6 +2030,7 @@ export default function App() {
                   }
                   onProjects={() => navigate("/projects")}
                   onRetry={() => void caseQuery.refetch()}
+                  onFailed={markCaseFailed}
                   onNewProject={
                     UPLOADS_ENABLED
                       ? () => navigate("/projects/new")

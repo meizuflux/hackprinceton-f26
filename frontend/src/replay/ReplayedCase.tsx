@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { isMock } from "../api/client";
 import type { CaseData } from "../api/types";
 import { FailedRun } from "./FailedRun";
@@ -26,6 +26,7 @@ export function ReplayedCase({
   onProjects,
   onRetry,
   onNewProject,
+  onFailed,
   children,
 }: {
   caseId: string;
@@ -36,9 +37,15 @@ export function ReplayedCase({
   onProjects?: () => void;
   onRetry?: () => void;
   onNewProject?: () => void;
+  /** Called once the trace reports a terminal failure, so the caller can stop polling. */
+  onFailed?: () => void;
   children: (shown: CaseData, context: ReplayContext) => ReactNode;
 }) {
   const replay = useReplay(caseId, !isMock);
+  const failed = replay.failed;
+  useEffect(() => {
+    if (failed) onFailed?.();
+  }, [failed, onFailed]);
   const base = useMemo(
     () => data ?? emptyCase(caseId, title),
     [data, caseId, title],
