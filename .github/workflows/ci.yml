@@ -1,0 +1,64 @@
+name: CI
+
+# Required checks for every pull request and for pushes to master. The commands mirror the
+# root Makefile targets (frontend-test, frontend-build, backend-test, vultr-test) so a green
+# local run and a green CI run mean the same thing.
+#
+# `make data-verify` is deliberately not part of this workflow. It rebuilds the generated
+# case byte for byte and compares media, ZIP and library versions, so it needs a runner with
+# the exact generator toolchain. It stays a release/PR check on a pinned machine until that
+# environment is confirmed reproducible in CI.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  frontend:
+    name: Frontend (test and build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run --bun test
+      - run: bun run --bun build
+
+  backend:
+    name: Backend (tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --locked python -m pytest -q tests
+
+  deployment-scripts:
+    name: Deployment scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: make vultr-test
