@@ -55,8 +55,8 @@ export function ChatSuggestions({
       {!live && !anyRecorded && (
         <p className="chat-hint">
           <KeyRound size={13} aria-hidden="true" />
-          Answers to these questions have not been recorded, and live questions
-          need an Anthropic API key on the server.
+          {status.reason ??
+            "Answers to these questions have not been recorded, and live questions need an API key on the server."}
         </p>
       )}
       <ul aria-labelledby="chat-suggestions-heading">
@@ -101,9 +101,9 @@ export function ChatFailureNotice({
       <div className="chat-notice" role="status">
         <KeyRound size={14} aria-hidden="true" />
         <p>
-          <strong>Needs an API key.</strong> This answer has not been recorded,
-          and live questions need an Anthropic API key on the server. Try a
-          recorded suggested question instead.
+          <strong>Needs an API key.</strong>{" "}
+          {failure.message ||
+            "This answer has not been recorded, and live questions need an API key on the server."}
         </p>
       </div>
     );
