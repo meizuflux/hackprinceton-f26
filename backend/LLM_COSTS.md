@@ -44,14 +44,16 @@ Each chat answer is a short tool loop on `claude-sonnet-5-5` with medium reasoni
 
 Replayed answers, including the recorded suggested questions, cost nothing. Each new free-typed question is billed at about the same rate; a long question can take up to 10 calls.
 
-## Image descriptions (estimate, not yet recorded)
+## Image descriptions (recorded 2026-11-15)
 
-`make backend-vision-record` sends each Kestrel photo and three frames of each video to `claude-sonnet-5-5` once: 11 photos + 4 videos x 3 frames = 23 images, one request each. Estimate per request: about 1,600 input tokens for a 1024 px image plus about 250 for the prompt, and about 300 output tokens.
+`make backend-vision-record` sends each Kestrel photo and three frames of each video to `claude-sonnet-5-5` once: 11 photos + 4 videos x 3 frames = 23 images, one request each. The recording took 23 model calls and about 82 seconds of model latency in total, and billed only those image requests: the analysis cache replays during the recording, and a replay of the recorded `vision-<archive sha256>.jsonl` costs nothing.
+
+Each response in `backend/llm_cache/vision-<archive sha256>.jsonl` keeps the API's usage report (`usage`: `input_tokens`, `output_tokens`, and `input_token_details` cache fields, all zero here). The table sums those fields over the 23 responses:
 
 | Token type | Tokens | Price per 1M tokens | Cost |
 |---|---:|---:|---:|
-| Input | 23 x 1,850 = 42,550 | $2.00 | $0.085 |
-| Output | 23 x 300 = 6,900 | $10.00 | $0.069 |
-| **Total** | | | **about $0.15** |
+| Input (uncached; no cache reads or writes) | 21,375 | $2.00 | $0.04 |
+| Output | 8,703 | $10.00 | $0.09 |
+| **Total** | | | **≈ $0.13** |
 
-The analysis and chat caches are replayed during this run, so only the images are billed. Replays of the recorded `vision-<archive sha256>.jsonl` cost nothing. Replace this estimate with the reported usage after recording.
+Per request that is 602–1,320 input tokens and 253–521 output tokens. The recorded demo run replays all 23 descriptions from this cache at no cost.
