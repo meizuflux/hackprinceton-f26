@@ -71,7 +71,8 @@ they share (edge `basis` says so). These nodes have `id` `sig-<key>` or `ins-<ke
 
 `POST /upload` accepts form field `analysis_mode`: `replay` (default: deterministic stages plus the committed LLM
 cache for this archive if one exists; free) or `live` (real model calls, billed; never reads or writes the
-committed cache). `live` without a server API key returns 400 `needs_api_key`. `GET /health` reports
+committed cache). `live` without a server API key returns 400 `needs_api_key` (or 403 `live_disabled` /
+`uploads_disabled` when server policy disables live work or uploads). `GET /health` reports
 `{"llmLive": bool}` so the UI can offer the live option. The confirm dialog
 shows the cost figures from `LLM_COSTS.md` as an estimate.
 
