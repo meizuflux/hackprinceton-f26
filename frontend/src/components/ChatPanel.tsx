@@ -82,12 +82,20 @@ export function ChatThread({
 
   return (
     <div className="chat-transcript" ref={scrollRef}>
-      {!status && (
-        <div className="chat-pending" role="status">
-          <LoaderCircle size={15} className="chat-spinner" /> Checking chat
-          availability…
-        </div>
-      )}
+      {!status &&
+        (chat.statusError ? (
+          <div className="chat-pending chat-status-error" role="alert">
+            <span>Could not check chat availability. {chat.statusError}</span>
+            <button type="button" onClick={chat.recheck}>
+              <RotateCw size={14} aria-hidden="true" /> Try again
+            </button>
+          </div>
+        ) : (
+          <div className="chat-pending" role="status">
+            <LoaderCircle size={15} className="chat-spinner" /> Checking chat
+            availability…
+          </div>
+        ))}
       {status && !status.available && (
         <div className="chat-unavailable" role="status">
           <div className="chat-unavailable-heading">
