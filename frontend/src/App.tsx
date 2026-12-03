@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api/client";
 import { isApiError } from "./api/http";
@@ -19,6 +19,7 @@ export default function App() {
   const queryClient = useQueryClient();
   const [openingCase, setOpeningCase] = useState(false);
   const [focusSelection, setFocusSelection] = useState<Selection | null>(null);
+  const [failedCaseId, setFailedCaseId] = useState<string | null>(null);
   const uploadOpen = route.kind === "new-project";
   const [projects, setProjects] = useState<SessionProject[]>([]);
   const { projectName, error, setError, closeUpload, modalProps } =
@@ -36,6 +37,9 @@ export default function App() {
       },
     });
   const routeCaseId = route.kind === "case" ? route.caseId : undefined;
+  const markCaseFailed = useCallback(() => {
+    if (routeCaseId) setFailedCaseId(routeCaseId);
+  }, [routeCaseId]);
   const caseQuery = useQuery({
     queryKey: ["case", routeCaseId ?? "latest"],
     queryFn: () => api.getCase(routeCaseId),
@@ -47,7 +51,9 @@ export default function App() {
       count < 2 && (!isApiError(error) || error.status >= 500),
     // A case opened while its import still runs becomes loadable when it finishes.
     refetchInterval: (query) =>
-      isApiError(query.state.error, "not_ready") ? 1500 : false,
+      isApiError(query.state.error, "not_ready") && routeCaseId !== failedCaseId
+        ? 1500
+        : false,
   });
   const casesQuery = useQuery({
     queryKey: ["cases"],
@@ -154,6 +160,7 @@ export default function App() {
           notFound={caseNotFound}
           error={caseQuery.error}
           onRetry={() => void caseQuery.refetch()}
+          onCaseFailed={markCaseFailed}
           projects={listedProjects}
           projectName={
             projects.find((project) => project.caseId === routeCaseId)?.name

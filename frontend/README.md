@@ -26,7 +26,7 @@ Add dependencies with `bun add <package>` or `bun add -d <package>` and commit `
 - **Unset in development, or a base URL such as `/api`:** the live adapter. In development Vite proxies `/api` to `MAPLETRACE_API_URL` (default `http://127.0.0.1:8000`) and strips the prefix. Cases persist in `backend/data/`.
 - **`mock`:** the fixture adapter. Production builds also use the mock unless `VITE_API_BASE_URL` is set at build time.
 
-Chat calls same-origin `/api`, or `VITE_CHAT_API_BASE_URL` when set.
+Chat follows `VITE_API_BASE_URL` (same-origin `/api` in development), or uses `VITE_CHAT_API_BASE_URL` verbatim when set.
 
 ## Routes
 
@@ -46,9 +46,10 @@ Browser history and direct links work; Caddy falls back to the app for these rou
 
 - `src/api/types.ts`: the `CaseApi` presentation contract. The backend is authoritative; when they disagree, change these types. The API is documented in [backend/README.md](../backend/README.md#api-mapletrace_api).
 - `src/api/http.ts`: live adapter (upload, status, cases, demo, files, records, evidence viewer, audit chain). Backend errors `{"error": {"code", "message"}}` surface as `ApiError`.
-- `src/api/client.ts`: adapter selection and the mock jobs. `src/api/fixtures.ts`: the mock's fictional case.
+- `src/api/client.ts`: adapter selection; `src/api/mock.ts` and `src/api/fixtures.ts`: the disposable mock adapter and its fictional case (omitted from live production bundles).
 - `src/api/chat.ts` and `src/components/useCaseChat.ts`: chat adapter and hook; contract in [CHAT.md](CHAT.md).
 - `src/api/files.ts`: source index built from citations already in `CaseData`.
+- `src/components/ErrorBoundary.tsx` and `src/replay/FailedRun.tsx`: render-error boundaries (app and case workspace) and terminal failed-run recovery screen.
 - `src/routing.ts`: route parsing, `casePath()` and `insightsPath()`.
 - `src/App.tsx`: app routes, case queries and session projects. `src/components/WorkspaceRoute.tsx`: case loading, errors and replay handoff. `src/components/CaseWorkspace.tsx`: sections and the left toolbar.
 - `src/components/Board.tsx`: canvas and top bar; `useStoryBoard.ts` owns folded groups and card expansion, and `ReviewDock.tsx` displays analysis and cited sources.

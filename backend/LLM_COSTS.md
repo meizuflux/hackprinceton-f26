@@ -22,6 +22,12 @@ By stage:
 
 For comparison, the same token counts on `claude-opus-5-5` ($4 input, $20 output, $0.20 cache read, $5 cache write per 1M tokens) would cost about $2.40. A different model would not use exactly the same tokens, so treat this as a rough guide.
 
+## Which models the costs cover
+
+`mapletrace_reason/llm_cache.py` keeps one price row per model label (`PRICES_PER_MTOK`): `claude-sonnet-5-5` and `claude-opus-5-5` today. The trace and chat steps price each call with the model that made it, not always with Sonnet.
+
+A configured model without a price row — for example `google_genai:gemini-3-pro`, an OpenAI model or `claude-haiku-5-5` — is reported as `costSource: "unpriced"` with `costUsd: 0`, and the run's `unpricedCalls` total counts it. Its tokens and duration are still reported. Add a row here and in `PRICES_PER_MTOK` after checking the provider's current list price; do not reuse another model's prices.
+
 ## What changes the cost
 
 - **Case size:** claim extraction scales with the number of statements and interviews. The investigator's cost depends on how many steps it takes. Its limits are `max_steps` (default 40) and `max_insights` (default 5), and it stops early when it has nothing well supported to add. Kestrel used 26 agent and verifier calls.
@@ -38,14 +44,16 @@ Each chat answer is a short tool loop on `claude-sonnet-5-5` with medium reasoni
 
 Replayed answers, including the recorded suggested questions, cost nothing. Each new free-typed question is billed at about the same rate; a long question can take up to 10 calls.
 
-## Image descriptions (estimate, not yet recorded)
+## Image descriptions (recorded 2026-11-15)
 
-`make backend-vision-record` sends each Kestrel photo and three frames of each video to `claude-sonnet-5-5` once: 11 photos + 4 videos x 3 frames = 23 images, one request each. Estimate per request: about 1,600 input tokens for a 1024 px image plus about 250 for the prompt, and about 300 output tokens.
+`make backend-vision-record` sends each Kestrel photo and three frames of each video to `claude-sonnet-5-5` once: 11 photos + 4 videos x 3 frames = 23 images, one request each. The recording took 23 model calls and about 82 seconds of model latency in total, and billed only those image requests: the analysis cache replays during the recording, and a replay of the recorded `vision-<archive sha256>.jsonl` costs nothing.
+
+Each response in `backend/llm_cache/vision-<archive sha256>.jsonl` keeps the API's usage report (`usage`: `input_tokens`, `output_tokens`, and `input_token_details` cache fields, all zero here). The table sums those fields over the 23 responses:
 
 | Token type | Tokens | Price per 1M tokens | Cost |
 |---|---:|---:|---:|
-| Input | 23 x 1,850 = 42,550 | $2.00 | $0.085 |
-| Output | 23 x 300 = 6,900 | $10.00 | $0.069 |
-| **Total** | | | **about $0.15** |
+| Input (uncached; no cache reads or writes) | 21,375 | $2.00 | $0.04 |
+| Output | 8,703 | $10.00 | $0.09 |
+| **Total** | | | **≈ $0.13** |
 
-The analysis and chat caches are replayed during this run, so only the images are billed. Replays of the recorded `vision-<archive sha256>.jsonl` cost nothing. Replace this estimate with the reported usage after recording.
+Per request that is 602–1,320 input tokens and 253–521 output tokens. The recorded demo run replays all 23 descriptions from this cache at no cost.

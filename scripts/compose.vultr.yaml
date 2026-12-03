@@ -8,6 +8,19 @@ services:
       MAPLETRACE_DATA: /data
       MAPLETRACE_MAX_UPLOAD_MB: "100"
       MAPLETRACE_CORS: ${MAPLETRACE_CORS:-}
+      # Public deployment: strictly read-only. MAPLETRACE_READ_ONLY rejects uploads, added evidence and
+      # investigator overrides, hides the API docs and makes chat replay-only; the allow flags below
+      # close the same writes independently. /demo, the installed case and recorded chat answers keep
+      # working. Leave the defaults unless the whole deployment is trusted and non-public.
+      MAPLETRACE_READ_ONLY: ${MAPLETRACE_READ_ONLY:-1}
+      MAPLETRACE_ALLOW_UPLOADS: ${MAPLETRACE_ALLOW_UPLOADS:-0}
+      MAPLETRACE_ALLOW_LIVE: ${MAPLETRACE_ALLOW_LIVE:-0}
+      # Caddy is the only public entry point and appends the observed client address to X-Forwarded-For.
+      MAPLETRACE_TRUST_PROXY: "1"
+      # Per-client, per-minute limits on the billed and storage-heavy writes (0 disables a limit).
+      MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN: ${MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN:-6}
+      MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN: ${MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN:-10}
+      MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN: ${MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN:-6}
       MAPLETRACE_INVESTIGATOR_MODEL: ${MAPLETRACE_INVESTIGATOR_MODEL:-${MAPLETRACE_LLM_MODEL:-anthropic:claude-sonnet-5-5}}
       MAPLETRACE_CHAT_MODEL: ${MAPLETRACE_CHAT_MODEL:-}
       MAPLETRACE_VISION_MODEL: ${MAPLETRACE_VISION_MODEL:-}

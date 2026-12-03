@@ -199,6 +199,28 @@
   color: var(--brand-text);
   font-variant-numeric: tabular-nums;
 }
+.replay-failure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid #7d4038;
+  border-radius: var(--radius);
+  background: #3a1f1b;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.replay-failure strong {
+  color: #f1b2a1;
+}
+.replay-failure p {
+  margin: 0;
+  color: var(--text);
+}
+.replay-failure a {
+  color: var(--brand-text);
+  align-self: flex-start;
+}
 .replay-chip {
   display: inline-flex;
   align-items: center;

@@ -5,7 +5,7 @@ The backend (`backend/mapletrace_api/chat.py`, `backend/mapletrace_reason/chat.p
 - **`/cases/:caseId/chat`:** the chat page (`ChatPanel`), with cited excerpts under each answer.
 - **The mind map:** a small "Ask a question" box (`AskWidget`, mounted in `Board` in `src/App.tsx`) with an input and suggested-question chips. It renders no answers: submitting queues the question (`chat-handoff.ts`) and navigates to `/cases/:caseId/chat`, where `ChatPanel` asks it. It sits above the minimap and zoom controls, moves left of the review dock when the dock is open, and never covers the minimap, zoom controls or legend.
 
-The adapter calls same-origin `/api` (the Vite proxy strips it), or `VITE_CHAT_API_BASE_URL` when set. Model credentials live only on the server.
+The adapter follows `VITE_API_BASE_URL` (same-origin `/api` in development, stripped by the Vite proxy) by default, or uses `VITE_CHAT_API_BASE_URL` verbatim when set (a bare backend origin such as `http://127.0.0.1:8000` or a proxied prefix such as `/api`). Model credentials live only on the server.
 
 ## `GET /chat/status?case_id={caseId}`
 
@@ -17,13 +17,14 @@ The adapter calls same-origin `/api` (the Vite proxy strips it), or `VITE_CHAT_A
   "live": false,
   "mode": "replay",
   "model": "claude-sonnet-5-5",
+  "modelId": "anthropic:claude-sonnet-5-5",
   "suggestions": [{ "question": "Where was … during …?", "recorded": true }],
-  "reason": "Live questions need an Anthropic API key on the server. …"
+  "reason": "Live questions need an API key (ANTHROPIC_API_KEY) for anthropic:claude-sonnet-5-5 on the server. Recorded answers to suggested questions still replay."
 }
 ```
 
 - The frontend requires an exact `case_id` match and `authoritative: true`. An unknown or unfinished case returns `{"available": false, "case_id", "reason"}`.
-- `live` is true when the server has the chat model provider's key (`ANTHROPIC_API_KEY` by default). `modelId` is the chat model as `provider:model`. Without it only recorded answers replay, and the composer is disabled.
+- `live` is true when `MAPLETRACE_ALLOW_LIVE` is enabled (not `0`) and the server has the chat model provider's key (`ANTHROPIC_API_KEY` by default). `modelId` is the chat model as `provider:model`. Without live chat (missing key or `MAPLETRACE_ALLOW_LIVE=0`, whose `reason` starts with `"This deployment is replay-only:"`), only recorded answers replay, and the composer is disabled.
 - `suggestions` (3 to 5) are derived deterministically from the analysis: the undecided key event, the strongest contradiction, and the highest-ranked open gaps. `recorded` means the answer replays from the cache without a model call; the server checks this by replaying it.
 
 ## `POST /cases/{caseId}/chat`
@@ -37,7 +38,7 @@ Request: `{"message": "…", "thread_id": "optional"}` (1 to 1000 characters).
   "replayed": true,
   "model_calls": 4,
   "steps": [
-    { "type": "model_call", "inputTokens": 1200, "outputTokens": 300, "costUsd": 0.005, "durationMs": 4100, "durationSource": "estimated" },
+    { "type": "model_call", "inputTokens": 1200, "outputTokens": 300, "costUsd": 0.005, "costSource": "priced", "durationMs": 4100, "durationSource": "estimated" },
     { "type": "tool_call", "tool": "search_records", "args": { "query": "badge" }, "resultChars": 2311 }
   ],
   "message": {
@@ -67,7 +68,7 @@ Request: `{"message": "…", "thread_id": "optional"}` (1 to 1000 characters).
 - **`steps`:** the answer's tool loop in order (model calls with usage, list-price cost estimate and duration; tool calls with args truncated to 120 characters and result size). `durationSource` is `live` (measured), `recorded` (stored `latency_ms`) or `estimated` (800 ms + output tokens / 55 per second). A replayed answer returns the steps of its recorded run.
 - **Playback:** a newly arrived reply is animated by `chat-playback.ts`: a "Thinking…" row while the request is in flight, then the steps one by one (durations sped up 4x, total clamped to 2.5-6 s), then the text typing out (0.7-2 s), then citations. Skip and `prefers-reduced-motion` show everything at once; messages already in the thread render instantly. Afterwards the steps stay in a collapsed "Used N tools · M model calls · $x · replayed" list, and the answer is labelled "Replayed from a recorded run" or "Live". The animation is presentation only; replayed answers are never presented as live.
 - **Threads:** memory is per `thread_id` in server memory (200 threads, last 4 turns) and is lost on restart; an unknown `thread_id` starts a new thread and returns its new ID.
-- **Errors** are `{"error": {"code", "message"}}`: `needs_api_key` (503) when the answer is not recorded and the server has no key (nothing is sent to the model); `model_error` (502); `empty_message` and `message_too_long` (400). The UI shows `needs_api_key` as a notice, not an error page.
+- **Errors** are `{"error": {"code", "message"}}`: `needs_api_key` (503) when the answer is not recorded and the server has no key (nothing is sent to the model); `replay_only` (403) when the answer is not recorded and `MAPLETRACE_ALLOW_LIVE=0` disables live model calls; `unauthorized` (401) when `MAPLETRACE_API_TOKEN` is set and missing or invalid; `rate_limited` (429) when per-client limits are exceeded; `model_error` (502); `empty_message` and `message_too_long` (400). The UI shows `needs_api_key` and `replay_only` as a notice, not an error page.
 
 ## Cost
 

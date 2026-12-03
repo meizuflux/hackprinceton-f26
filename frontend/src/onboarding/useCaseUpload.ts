@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { isApiError } from "../api/http";
 import type { SessionProject } from "./Onboarding";
+import { uploadErrorMessage } from "./upload-error";
 import type { AnalysisMode } from "./UploadConfirm";
 
 /** The draft and upload job live at the app level, even when the upload dialog is closed. */
@@ -62,13 +62,7 @@ export function useCaseUpload({
       setJobId(result.jobId);
       setUploadedCaseId(result.caseId ?? null);
     } catch (e) {
-      setError(
-        isApiError(e, "needs_api_key")
-          ? "Live analysis needs an Anthropic API key on the server. Choose the free replay instead, or ask the server owner to configure a key."
-          : e instanceof Error
-            ? e.message
-            : "Upload failed. Try again.",
-      );
+      setError(uploadErrorMessage(e));
       setUploading(false);
     }
   }

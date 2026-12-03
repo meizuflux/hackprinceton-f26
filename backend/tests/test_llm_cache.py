@@ -1,13 +1,18 @@
 """Record/replay cache for the LLM layer: replay answers from the file and never reaches the model."""
 
+import json
+import warnings
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("langchain_core")
 
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel  # noqa: E402
+from langchain_core.load import loads  # noqa: E402
 from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 
-from mapletrace_reason.llm_cache import CacheMiss, ReplayCache, request_key  # noqa: E402
+from mapletrace_reason.llm_cache import CACHE_DIR, REPLAY_CLASSES, CacheMiss, ReplayCache, request_key  # noqa: E402
 
 
 def _model(cache, replies):
@@ -66,3 +71,27 @@ def test_multi_turn_replay(tmp_path):
     replay = _model(ReplayCache(path, "replay"), [])
     first = replay.invoke([HumanMessage("q")])  # comes back with total_cost=0
     assert replay.invoke([HumanMessage("q"), first, HumanMessage("more")]).content == "two"
+
+
+def test_deserialization_uses_an_explicit_allowlist(tmp_path):
+    """`loads` must not rely on LangChain's default allowlist, and the allowlist must cover committed recordings."""
+    from langchain_core.load import dumps
+    from langchain_core.outputs import ChatGeneration
+
+    path = tmp_path / "abc.jsonl"
+    key = request_key("q", "model")
+    path.write_text(json.dumps({"key": key, "generations": dumps([ChatGeneration(message=AIMessage("a"))])}) + "\n")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        served = ReplayCache(path, "replay").lookup("q", "model")
+    assert served[0].message.content == "a"
+    assert not caught
+
+    # The committed Kestrel and chat recordings deserialize under the same list.
+    entries = 0
+    for cache_file in sorted(CACHE_DIR.glob("*.jsonl")):
+        for line in cache_file.read_text(encoding="utf-8").splitlines():
+            if line.strip() and "generations" in (row := json.loads(line)):
+                loads(row["generations"], allowed_objects=REPLAY_CLASSES)
+                entries += 1
+    assert entries >= 60, "the analysis and chat recordings should be exercised"

@@ -1,10 +1,12 @@
 import { LoaderCircle } from "lucide-react";
 import type { CaseData } from "../api/types";
+import { UPLOADS_ENABLED } from "../config";
 import type { SessionProject } from "../onboarding/Onboarding";
 import { ReplayedCase } from "../replay/ReplayedCase";
 import { casePath, type AppRoute } from "../routing";
 import { Board } from "./Board";
 import { CaseWorkspace } from "./CaseWorkspace";
+import { ErrorBoundary, ErrorFallback } from "./ErrorBoundary";
 import type { Selection } from "./Inspector";
 import { WorkspaceNavigation } from "./WorkspaceNavigation";
 
@@ -17,6 +19,7 @@ export function WorkspaceRoute({
   notFound,
   error,
   onRetry,
+  onCaseFailed,
   projects,
   projectName,
   focusSelection,
@@ -30,6 +33,8 @@ export function WorkspaceRoute({
   notFound: boolean;
   error: Error | null;
   onRetry: () => void;
+  /** Called once the trace reports a terminal failure, so the caller can stop polling. */
+  onCaseFailed: () => void;
   projects: SessionProject[];
   projectName: string | undefined;
   focusSelection: Selection | null;
@@ -73,52 +78,71 @@ export function WorkspaceRoute({
             </button>
           </div>
         ) : (
-          <ReplayedCase
-            caseId={route.caseId}
-            data={data}
-            title={projectName ?? route.caseId}
-            fallback={
-              <div className="center-state">
-                <h2>This case is still being analysed</h2>
-                <button className="button button-primary" onClick={onRetry}>
-                  Check again
-                </button>
-              </div>
-            }
-          >
-            {(shown, context) => (
-              <CaseWorkspace
-                key={route.caseId}
-                data={shown}
-                view={route.view ?? "board"}
-                sourceId={route.sourceId}
-                insightsTab={route.insightsTab}
-                navigate={navigate}
-                onFocusOnBoard={(selection) => {
-                  onFocusSelection(selection);
-                  if (route.view) navigate(casePath(route.caseId));
-                }}
-                projectName={projectName}
-              >
-                <Board
-                  // The story is laid out from complete data, so the board starts afresh when a replay ends.
-                  key={context.growing ? "replay-growing" : "settled"}
-                  layoutData={context.layoutData}
-                  growing={context.growing}
-                  hud={context.hud}
-                  data={shown}
-                  active={!route.view}
-                  focusSelection={focusSelection}
-                  onClearFocusSelection={() => onFocusSelection(null)}
-                  projectName={projectName}
-                  onAskQuestion={() => navigate(casePath(route.caseId, "chat"))}
-                  onOpenSource={(sourceId) =>
-                    navigate(casePath(route.caseId, "evidence", sourceId))
-                  }
-                />
-              </CaseWorkspace>
+          <ErrorBoundary
+            key={route.caseId}
+            fallback={(retry) => (
+              <ErrorFallback
+                title="This case could not be displayed"
+                detail="The case data arrived, but the workspace failed to render. Your evidence is unchanged."
+                onRetry={retry}
+              />
             )}
-          </ReplayedCase>
+          >
+            <ReplayedCase
+              caseId={route.caseId}
+              data={data}
+              title={projectName ?? route.caseId}
+              onProjects={() => navigate("/projects")}
+              onRetry={onRetry}
+              onFailed={onCaseFailed}
+              onNewProject={
+                UPLOADS_ENABLED ? () => navigate("/projects/new") : undefined
+              }
+              fallback={
+                <div className="center-state">
+                  <h2>This case is still being analysed</h2>
+                  <button className="button button-primary" onClick={onRetry}>
+                    Check again
+                  </button>
+                </div>
+              }
+            >
+              {(shown, context) => (
+                <CaseWorkspace
+                  key={route.caseId}
+                  data={shown}
+                  view={route.view ?? "board"}
+                  sourceId={route.sourceId}
+                  insightsTab={route.insightsTab}
+                  navigate={navigate}
+                  onFocusOnBoard={(selection) => {
+                    onFocusSelection(selection);
+                    if (route.view) navigate(casePath(route.caseId));
+                  }}
+                  projectName={projectName}
+                >
+                  <Board
+                    // The story is laid out from complete data, so the board starts afresh when a replay ends.
+                    key={context.growing ? "replay-growing" : "settled"}
+                    layoutData={context.layoutData}
+                    growing={context.growing}
+                    hud={context.hud}
+                    data={shown}
+                    active={!route.view}
+                    focusSelection={focusSelection}
+                    onClearFocusSelection={() => onFocusSelection(null)}
+                    projectName={projectName}
+                    onAskQuestion={() =>
+                      navigate(casePath(route.caseId, "chat"))
+                    }
+                    onOpenSource={(sourceId) =>
+                      navigate(casePath(route.caseId, "evidence", sourceId))
+                    }
+                  />
+                </CaseWorkspace>
+              )}
+            </ReplayedCase>
+          </ErrorBoundary>
         )}
       </main>
     </div>

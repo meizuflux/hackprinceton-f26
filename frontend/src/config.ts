@@ -5,5 +5,8 @@
  */
 export const UPLOADS_ENABLED = false;
 
+/** The backend's fixed case ID for the fictional Kestrel demo (`POST /demo`). */
+export const DEMO_CASE_ID = "kestrel-demo";
+
 /** Shown beside every disabled upload control. */
 export const UPLOADS_OFF_REASON = "Uploads are off for the HackPrinceton demo.";

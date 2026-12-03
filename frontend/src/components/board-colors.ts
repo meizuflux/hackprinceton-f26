@@ -185,7 +185,7 @@ export function originLabel(origin?: Origin, stage?: string, method?: string) {
     rules: "Deterministic rules",
     ml: "Traditional ML",
     llm: "LLM claim extraction",
-    agent: "Deepagents investigator (Claude)",
+    agent: "Deepagents investigator",
   };
   if (!origin) return undefined;
   return [

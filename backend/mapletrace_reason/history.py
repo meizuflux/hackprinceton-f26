@@ -75,12 +75,21 @@ def apply_overrides(results, overrides: list[dict]) -> list[dict]:
 
 # --------------------------------------------------------------------------- versions
 def next_version_dir(analysis_root: Path) -> tuple[int, Path]:
+    """Reserve the next analysis version directory.
+
+    Concurrent analyses (two overrides, or an analysis plus a re-analysis) can compute the same number, so
+    claim it with a non-recursive mkdir and retry: `mkdir()` already fails atomically when another run won.
+    """
     analysis_root.mkdir(parents=True, exist_ok=True)
-    nums = [int(p.name[1:]) for p in analysis_root.glob("v*") if p.name[1:].isdigit()]
-    n = max(nums, default=0) + 1
-    d = analysis_root / f"v{n}"
-    d.mkdir()
-    return n, d
+    while True:
+        nums = [int(p.name[1:]) for p in analysis_root.glob("v*") if p.name[1:].isdigit()]
+        n = max(nums, default=0) + 1
+        d = analysis_root / f"v{n}"
+        try:
+            d.mkdir()
+        except FileExistsError:
+            continue  # another run claimed v{n}; recompute from the directory that now exists
+        return n, d
 
 
 def load_previous(path: Path | None) -> dict | None:

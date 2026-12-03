@@ -7,7 +7,8 @@ Cost control:
   thread. `python -m mapletrace_api.chat record` (make backend-chat-record) records them for the Kestrel demo; billed.
 - With the chat model provider's API key (ANTHROPIC_API_KEY for the default) the cache records (a miss calls the
   model, billed). Without it the cache only replays: a miss raises before any request is sent and the API answers
-  `needs_api_key`.
+  `needs_api_key`. A server that sets `MAPLETRACE_ALLOW_LIVE=0` is replay-only even when a key is present: a miss
+  raises before any request and the API answers `replay_only`.
 - The chat model is its own role (`MAPLETRACE_CHAT_MODEL`, see `mapletrace_reason/models.py`) and may differ from
   the model that analysed the case. The cache key contains the model class and name, so answers recorded with one
   model never replay as another's.
@@ -37,6 +38,22 @@ CHAT_MODEL = CHAT.label         # "claude-sonnet-5-5" by default
 CHAT_REASONING_EFFORT = "medium"
 MAX_THREADS = 200
 MAX_MESSAGE = 1000
+
+
+def _allow_live() -> bool:
+    """Billed live chat is a server policy decision as well as a key question.
+
+    `MAPLETRACE_READ_ONLY` is the strict public-demo switch and always wins; otherwise
+    `MAPLETRACE_ALLOW_LIVE` decides. Read at call time so a policy change and the tests that exercise it
+    cannot leave a stale module global.
+    """
+    read_only = (os.environ.get("MAPLETRACE_READ_ONLY", "") or "").strip().lower()
+    if read_only and read_only not in ("0", "false", "no", "off"):
+        return False
+    raw = os.environ.get("MAPLETRACE_ALLOW_LIVE")
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() not in ("0", "false", "no", "off")
 
 
 class ChatError(Exception):
@@ -73,7 +90,7 @@ class ChatService:
     # ------------------------------------------------------------------ setup
     @staticmethod
     def live() -> bool:
-        return CHAT.live()
+        return _allow_live() and CHAT.live()
 
     def case_chat(self, case_id: str, ingest_dir: Path, analysis_dir: Path) -> CaseChat:
         key = (case_id, str(analysis_dir))
@@ -135,8 +152,12 @@ class ChatService:
                "mode": "live" if live else "replay", "model": CHAT_MODEL, "modelId": CHAT.id,
                "suggestions": suggestions}
         if not live:
-            out["reason"] = (f"Live questions need an API key ({CHAT.key_hint()}) for {CHAT.id} on the server. "
-                             "Recorded answers to suggested questions still replay.")
+            if not _allow_live():
+                out["reason"] = ("This deployment is replay-only: recorded answers to suggested questions still "
+                                 "replay, and live questions are disabled by the server.")
+            else:
+                out["reason"] = (f"Live questions need an API key ({CHAT.key_hint()}) for {CHAT.id} on the server. "
+                                 "Recorded answers to suggested questions still replay.")
         return out
 
     # ------------------------------------------------------------------ answering
@@ -168,6 +189,10 @@ class ChatService:
                 else:
                     ans = chat.answer(question, t.history, self.model(cache), t.record_ids)
             except CacheMiss:
+                if not _allow_live():
+                    raise ChatError(403, "replay_only",
+                                    "This deployment answers only recorded questions. Suggested questions replay once "
+                                    "their answers are recorded; live questions are disabled by the server.") from None
                 raise ChatError(503, "needs_api_key",
                                 f"This answer has not been recorded, and live questions need an API key "
                                 f"({CHAT.key_hint()}) on the server. Suggested questions replay once their answers "
