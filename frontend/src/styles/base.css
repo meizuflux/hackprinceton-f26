@@ -45,8 +45,6 @@
   --glass-fill: linear-gradient(180deg, #ffffff0b 0%, #ffffff00 70%);
   --glass-edge: inset 0 1px 0 #ffffff14;
   --amber: #d4ad6a;
-  /* Legacy alias: older rules read --green for the interactive accent */
-  --green: var(--brand);
   --radius: 6px;
   --shadow: 0 8px 28px #03070c66;
 }

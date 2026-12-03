@@ -61,13 +61,13 @@
 }
 .records-file a,
 .records-citation a {
-  color: var(--green);
+  color: var(--brand);
   text-decoration-color: #95cff966;
   text-underline-offset: 3px;
 }
 .records-file a:hover,
 .records-citation a:hover {
-  text-decoration-color: var(--green);
+  text-decoration-color: var(--brand);
 }
 .records-table-wrap {
   flex: 1;
