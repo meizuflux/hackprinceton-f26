@@ -10,6 +10,7 @@ import {
   type SessionProject,
 } from "./onboarding/Onboarding";
 import { UploadModal } from "./onboarding/UploadModal";
+import { caseOpenFailure, loadDemoCase } from "./onboarding/demo-open";
 import { useCaseUpload } from "./onboarding/useCaseUpload";
 import { replayRequested, requestReplay } from "./replay/intent";
 import { casePath, useRouter } from "./routing";
@@ -18,6 +19,8 @@ export default function App() {
   const { route, navigate } = useRouter();
   const queryClient = useQueryClient();
   const [openingCase, setOpeningCase] = useState(false);
+  const openingCaseRef = useRef(false);
+  const [demoError, setDemoError] = useState("");
   const [focusSelection, setFocusSelection] = useState<Selection | null>(null);
   const [failedCaseId, setFailedCaseId] = useState<string | null>(null);
   const uploadOpen = route.kind === "new-project";
@@ -98,15 +101,23 @@ export default function App() {
   }, [route, caseQuery.data]);
   /** Opens a case by ID, or the demo case when no ID is given. */
   async function openCase(requestedId?: string) {
+    // A ref, not `openingCase`, so a double click in one tick cannot start two requests.
+    if (openingCaseRef.current) return;
+    openingCaseRef.current = true;
+    setDemoError("");
     setError("");
     setOpeningCase(true);
     try {
-      const caseId = requestedId ?? (await api.openDemo());
-      // The demo opens on an empty map and replays its recorded run.
-      if (!requestedId && api.mode === "live") requestReplay(caseId);
-      const data = await queryClient.fetchQuery({
-        queryKey: ["case", caseId],
-        queryFn: () => api.getCase(caseId),
+      const data = await loadDemoCase(requestedId, {
+        openDemo: () => api.openDemo(),
+        getCase: (caseId) =>
+          queryClient.fetchQuery({
+            queryKey: ["case", caseId],
+            queryFn: () => api.getCase(caseId),
+          }),
+        isLive: api.mode === "live",
+        // The demo opens on an empty map and replays its recorded run.
+        requestReplay,
       });
       queryClient.setQueryData(["case", data.id], data);
       void queryClient.invalidateQueries({ queryKey: ["cases"] });
@@ -118,14 +129,11 @@ export default function App() {
       if (route.kind !== "case" || route.caseId !== data.id)
         navigate(casePath(data.id));
     } catch (e) {
-      setError(
-        isApiError(e, "no_demo_snapshot")
-          ? "The demo case has not been prepared on this server. Upload a ZIP instead."
-          : e instanceof Error
-            ? e.message
-            : "Could not open the case. Try again.",
-      );
+      const failure = caseOpenFailure(requestedId, e);
+      if (failure.target === "upload") setError(failure.message);
+      else setDemoError(failure.message);
     } finally {
+      openingCaseRef.current = false;
       setOpeningCase(false);
     }
   }
@@ -135,6 +143,7 @@ export default function App() {
         navigate={navigate}
         onDemo={() => void openCase()}
         opening={openingCase}
+        error={demoError}
         caseData={caseQuery.data}
       />
     );
@@ -148,7 +157,9 @@ export default function App() {
           navigate={navigate}
           onDemo={() => void openCase()}
           opening={openingCase}
-          error={error}
+          // An upload failure is the active error while its dialog is open; a
+          // stale demo message must not mask it.
+          error={error || demoError}
         />
       ) : (
         <WorkspaceRoute
