@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ChatStatus } from "../api/chat";
-import { ChatSuggestions } from "./ChatSuggestions";
+import { ChatFailureNotice, ChatSuggestions } from "./ChatSuggestions";
 
 const status: ChatStatus = {
   available: true,
@@ -70,5 +70,42 @@ describe("ChatSuggestions", () => {
       />,
     );
     expect(html).toBe("");
+  });
+
+  it("names the configured key from the server's status reason", () => {
+    const html = renderToStaticMarkup(
+      <ChatSuggestions
+        status={{
+          available: true,
+          live: false,
+          reason:
+            "Live questions need an API key (GEMINI_API_KEY) for google_genai:gemini-pro on the server.",
+          suggestions: [{ question: "Who was there?", recorded: false }],
+        }}
+        live={false}
+        disabled={false}
+        onAsk={() => {}}
+      />,
+    );
+    expect(html).toContain("GEMINI_API_KEY");
+    expect(html).not.toContain("Anthropic");
+  });
+});
+
+describe("ChatFailureNotice", () => {
+  it("keeps the backend's provider and key hint", () => {
+    const html = renderToStaticMarkup(
+      <ChatFailureNotice
+        failure={{
+          code: "needs_api_key",
+          message:
+            "This answer has not been recorded, and live questions need an API key (GEMINI_API_KEY) on the server.",
+        }}
+        pending={false}
+        onRetry={() => {}}
+      />,
+    );
+    expect(html).toContain("GEMINI_API_KEY");
+    expect(html).not.toContain("Anthropic");
   });
 });

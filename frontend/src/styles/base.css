@@ -45,8 +45,6 @@
   --glass-fill: linear-gradient(180deg, #ffffff0b 0%, #ffffff00 70%);
   --glass-edge: inset 0 1px 0 #ffffff14;
   --amber: #d4ad6a;
-  /* Legacy alias: older rules read --green for the interactive accent */
-  --green: var(--brand);
   --radius: 6px;
   --shadow: 0 8px 28px #03070c66;
 }
@@ -200,6 +198,17 @@ input::placeholder {
 .center-state h2 {
   font-size: 22px;
   font-weight: 500;
+}
+.center-state p {
+  max-width: 52ch;
+  margin: 0;
+  text-align: center;
+}
+.center-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
 }
 .error-message {
   color: #f1b2a1;

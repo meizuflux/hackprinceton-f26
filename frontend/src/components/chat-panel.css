@@ -81,7 +81,7 @@
   padding: 4px 6px;
   border: 0;
   background: transparent;
-  color: var(--green);
+  color: var(--brand);
   font-size: 11px;
   cursor: pointer;
 }
@@ -420,7 +420,7 @@
   font: inherit;
   font-size: 13px;
   line-height: 1.5;
-  caret-color: var(--green);
+  caret-color: var(--brand);
 }
 .chat-composer textarea::placeholder {
   color: #7a91a7;
