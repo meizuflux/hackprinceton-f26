@@ -332,7 +332,10 @@ class CaseChat:
             status = "partial"
         summary = str(args.get("summary") or "").strip()[:800]
         inference = str(args.get("inference") or "").strip()[:800]
-        unknowns = [str(u).strip()[:300] for u in (args.get("unknowns") or []) if str(u).strip()][:5]
+        raw_unknowns = args.get("unknowns") or []
+        if not isinstance(raw_unknowns, (list, tuple)):
+            raw_unknowns = [raw_unknowns]
+        unknowns = [str(u).strip()[:300] for u in raw_unknowns if str(u).strip()][:5]
         if dropped:
             unknowns.append(f"{dropped} statement{'s' if dropped > 1 else ''} without a valid record citation "
                             f"{'were' if dropped > 1 else 'was'} left out.")

@@ -170,6 +170,18 @@ def test_uncited_answer_is_insufficient(api, monkeypatch):
     _service(appmod, cache_dir, ToolFake(messages=iter([AIMessage(content="Probably yes.")])))
     msg = client.post(f"/cases/{case_id}/chat", json={"message": "Anything else?"}).json()["message"]
     assert msg["evidence_status"] == "insufficient" and msg["citations"] == []
+    assert "do not answer" in msg["content"]
+
+
+def test_assemble_keeps_scalar_unknown_as_one_item(api):
+    from mapletrace_reason.chat import CaseChat
+
+    appmod, _, case_id, _, _, _ = api
+    ingest_dir, analysis_dir = appmod._latest_dirs(case_id)
+    chat = CaseChat(ingest_dir, analysis_dir)
+    answer = chat._assemble({"summary": "", "observations": [], "inference": "", "unknowns": "Who was there?",
+                             "evidence_status": "insufficient"}, set(), 1)
+    assert answer.unknowns == ["Who was there?"]
 
 
 def test_suggestions_follow_the_analysis():
