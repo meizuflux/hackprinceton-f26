@@ -53,3 +53,10 @@ jobs:
       - run: make hooks-test
       - run: docker compose -f compose.yaml config --quiet
       - run: MAPLETRACE_DOMAIN=mapletrace.work docker compose -f scripts/compose.vultr.yaml config --quiet
+
+  repository-policy:
+    name: Repository policy checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make policy-test

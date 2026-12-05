@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help frontend-install frontend-dev frontend-build frontend-build-mock frontend-test frontend-preview frontend-format frontend-format-check \
-	hooks-setup hooks-test \
+	hooks-setup hooks-test policy-test \
 	data-install data-generate data-verify data-truth backend-install backend-test backend-typecheck backend-ingest-kestrel \
 	backend-analyze-kestrel backend-serve backend-seed-kestrel backend-llm-record backend-vision-record backend-label-record backend-demo-snapshot backend-chat-record dev \
 	docker-up docker-down docker-logs vultr-deploy vultr-test
@@ -25,6 +25,7 @@ help:
 	@echo "make frontend-format-check  Check source formatting without writing files"
 	@echo "make hooks-setup       Install the pinned Impeccable hook engine (checksum-verified)"
 	@echo "make hooks-test        Run the Codex hook routing tests"
+	@echo "make policy-test       Check frozen replay assets and repository boundaries"
 	@echo "make data-install      Install generator dependencies with uv (UV=uv)"
 	@echo "make data-generate     Regenerate the synthetic Kestrel case in cases/kestrel/"
 	@echo "make data-verify       Rebuild the case in a temp dir and check every file hash"
@@ -78,6 +79,10 @@ hooks-setup:
 
 hooks-test:
 	sh .codex/hooks/test-codex-hook.sh
+
+policy-test:
+	$(PYTHON) scripts/policy/check.py
+	$(PYTHON) -m unittest scripts.policy.test_check
 
 data-install:
 	$(UV) sync --locked --script $(GENERATOR)
