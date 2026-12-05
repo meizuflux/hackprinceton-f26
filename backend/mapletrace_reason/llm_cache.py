@@ -46,6 +46,7 @@ from typing import Any, Literal, Optional, Sequence
 from langchain_core._api import LangChainBetaWarning
 from langchain_core.caches import BaseCache
 from langchain_core.load import dumps, loads
+from langchain_core.load.serializable import Serializable
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration
 
@@ -57,7 +58,7 @@ Mode = Literal["record", "replay"]
 # an AIMessage nested in a ChatGeneration, and nothing else. An explicit allowlist keeps
 # replay byte-identical while failing closed, and silences langchain-core's
 # pending-deprecation notice about the default for `allowed_objects`.
-REPLAY_CLASSES: tuple[type, ...] = (AIMessage, ChatGeneration)
+REPLAY_CLASSES: tuple[type[Serializable], ...] = (AIMessage, ChatGeneration)
 # Process-wide lock around warnings.catch_warnings(), which mutates sys.modules['warnings'].filters globally.
 _WARNINGS_LOCK = threading.Lock()
 

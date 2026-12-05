@@ -14,7 +14,8 @@ import posixpath
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import cast
 
 MAX_LABEL = 44
 # attributes whose value can name a place or device listed in the directory, most specific first
@@ -345,7 +346,7 @@ class Labeller:
             out = {}
             if when and self.tz:
                 from .store import parse_ts
-                t = f"{parse_ts(when).astimezone(self.tz):%a %d %b %H:%M}"
+                t = f"{cast(datetime, parse_ts(when)).astimezone(self.tz):%a %d %b %H:%M}"
                 where = (self.place_text(places[0], MAX_LABEL - len(t) - 4) or places[0]) if places else None
                 where = short_name(where.split(" · ")[0]) if where and len(t) + 4 + len(where) > MAX_LABEL else where
                 out["displayLabel"] = f"{t} at {where}" if where and len(t) + 4 + len(where) <= MAX_LABEL else t
@@ -384,7 +385,7 @@ class Labeller:
             cam = short_name(p.name) if p else camera_id
             if m.get("capturedUtc") and self.tz:
                 from .store import parse_ts
-                t0 = parse_ts(m["capturedUtc"]).astimezone(self.tz)
+                t0 = cast(datetime, parse_ts(m["capturedUtc"])).astimezone(self.tz)
                 t1 = t0 + timedelta(seconds=float(m.get("durationS") or 0))
                 lbl = f"{cam} · {t0:%H:%M}–{t1:%H:%M}"
                 if len(lbl) <= MAX_LABEL:

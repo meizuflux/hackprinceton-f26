@@ -9,11 +9,22 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from typing import TypedDict
 
 from .model import Item, stable_key
 from .store import parse_ts
 
-CATALOG = {
+
+class CatalogEntry(TypedDict):
+    name: str
+    source_class: str
+    retention_days: int | None
+    speed: str
+    request: str
+    process: str
+
+
+CATALOG: dict[str, CatalogEntry] = {
     "cctv_review": {"name": "CCTV footage", "source_class": "video", "retention_days": 30, "speed": "fast",
                     "request": "Export and review CCTV covering {place} for {window}; identify everyone entering or leaving.",
                     "process": "request to the system owner"},

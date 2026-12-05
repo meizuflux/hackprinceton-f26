@@ -11,7 +11,8 @@ missing, a concrete direction, and the artifacts that could close it. Gap types 
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import cast
 
 from .analytics import _BIOMETRIC, Context, _same_place, case_tz
 from .model import Item, stable_key
@@ -35,7 +36,7 @@ def find_gaps(ctx: Context, episodes, findings, contradictions, hypotheses, verd
     for h in hypotheses:
         hyp_by_ep.setdefault(h.data["episode"], []).append(h)
     for ep in episodes[:2]:
-        ws, we = parse_ts(ep.data["start"]), parse_ts(ep.data["end"])
+        ws, we = cast(datetime, parse_ts(ep.data["start"])), cast(datetime, parse_ts(ep.data["end"]))
         when = f"{ws.astimezone(tz):%a %d %b %H:%M}–{we.astimezone(tz):%H:%M}"
         place = (ep.data.get("places") or ["the scene"])[0]
         hyps = hyp_by_ep.get(ep.key, [])
@@ -44,7 +45,7 @@ def find_gaps(ctx: Context, episodes, findings, contradictions, hypotheses, verd
         v = next((v for v in verdicts if v["episode"] == ep.key), {})
         scene = v.get("target_places") or ep.data.get("places", [])[:1]
         place = v.get("place") or place
-        identity = [r for r in case.timed if ws <= r.ts <= we and r.reliability == "recorded"
+        identity = [r for r in case.timed if ws <= cast(datetime, r.ts) <= we and r.reliability == "recorded"
                     and _BIOMETRIC.search(" ".join(map(str, r.attrs.values())))
                     and any(_same_place(r.place or "", p) for p in scene)]
         vids = [v for v in videos if v.start and v.end and v.start <= we and v.end >= ws]
@@ -75,7 +76,7 @@ def find_gaps(ctx: Context, episodes, findings, contradictions, hypotheses, verd
             p = h.data.get("subject")
             if h.data["kind"] != "present" or not p or case.etype(p) != "person":
                 continue
-            locs = [r for r in case.timed if ws <= r.ts <= we and r.type in ("place_visit", "location_fix", "movement")
+            locs = [r for r in case.timed if ws <= cast(datetime, r.ts) <= we and r.type in ("place_visit", "location_fix", "movement")
                     and any(q == p for q, _, _ in ctx.persons_for(r))]
             confl = [x for x in contradictions if x.data.get("subject") == p]
             if confl:

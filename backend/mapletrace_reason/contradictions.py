@@ -8,7 +8,8 @@ and the evidence that would resolve it. It never concludes that someone lied.
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import cast
 
 from .analytics import _HOME, Context, _is_presence, case_tz
 from .model import Item, stable_key
@@ -21,13 +22,14 @@ def _home_coords(ctx: Context, pid: int, window=None):
     else where it was when the claimed period began."""
     case = ctx.case
     mine = [r for r in case.records.values() if r.lat is not None and any(p == pid for p, _, _ in ctx.persons_for(r))]
-    pts = [(r.lat, r.lon) for r in mine
+    pts = [(cast(float, r.lat), cast(float, r.lon)) for r in mine
            if r.type == "place_visit" and _HOME.search(" ".join([r.content, str(r.attrs.get("semanticType", ""))]))]
     if pts:
         return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)), "home as labelled in location history"
     tz = case_tz(case)
     ws, we = window or (None, None)
-    nights = [(r.lat, r.lon) for r in mine if r.ts and 1 <= r.ts.astimezone(tz).hour < 5 and not (ws and ws <= r.ts <= we)]
+    nights = [(cast(float, r.lat), cast(float, r.lon)) for r in mine
+              if r.ts and 1 <= r.ts.astimezone(tz).hour < 5 and not (ws and we and ws <= cast(datetime, r.ts) <= we)]
     if len(nights) >= 3:
         grid = {}
         for la, lo in nights:
@@ -35,8 +37,9 @@ def _home_coords(ctx: Context, pid: int, window=None):
         best = max(grid.values(), key=len)
         return (sum(p[0] for p in best) / len(best), sum(p[1] for p in best) / len(best)), \
             "home assumed to be where the phone usually is between 1 and 5 am on other nights"
-    if ws:
-        first = min((r for r in mine if r.ts and ws <= r.ts <= we), key=lambda r: r.ts, default=None)
+    if ws and we:
+        first = min((r for r in mine if r.ts and ws <= cast(datetime, r.ts) <= we),
+                    key=lambda r: cast(datetime, r.ts), default=None)
         if first:
             return (first.lat, first.lon), "home assumed to be where the phone was at the start of the claimed period"
     return None, None
@@ -69,10 +72,10 @@ def claim_conflicts(ctx: Context, claims: list[Item]) -> list[Item]:
         d = cl.data
         if not d.get("window"):
             continue
-        ws, we = parse_ts(d["window"][0]), parse_ts(d["window"][1])
+        ws, we = cast(datetime, parse_ts(d["window"][0])), cast(datetime, parse_ts(d["window"][1]))
         subj = d["subject"]
         claim_rec = case.records[d["record_id"]]
-        recs = [r for r in case.timed if ws <= r.ts <= we and r.reliability == "recorded"]
+        recs = [r for r in case.timed if ws <= cast(datetime, r.ts) <= we and r.reliability == "recorded"]
         mine = [(r, cert, basis) for r in recs for p, cert, basis in ctx.persons_for(r) if p == subj]
         conflicting, consistent = [], []
         home_basis = None
@@ -157,7 +160,7 @@ def record_conflicts(ctx: Context, findings: list[Item], groups) -> list[Item]:
         ms = [case.records[m] for m in g.data["members"] if case.records[m].ts]
         if len(ms) < 2:
             continue
-        spread = (max(r.ts for r in ms) - min(r.ts for r in ms)).total_seconds()
+        spread = (max(cast(datetime, r.ts) for r in ms) - min(cast(datetime, r.ts) for r in ms)).total_seconds()
         if spread > 120:
             items.append(Item(
                 "contradiction", stable_key("x-time", g.key), "One event recorded with different times",
