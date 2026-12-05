@@ -24,10 +24,13 @@ import os
 import sys
 import threading
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
+
+from langchain_core.caches import BaseCache
 
 from mapletrace_api.storage import seed_cache
 from mapletrace_reason.chat import HISTORY_TURNS, CaseChat
@@ -39,6 +42,10 @@ CHAT_MODEL = CHAT.label         # "claude-sonnet-5-5" by default
 CHAT_REASONING_EFFORT = "medium"
 MAX_THREADS = 200
 MAX_MESSAGE = 1000
+MAX_CASE_CHATS = 16
+MAX_CACHES = 16
+MAX_PROBES = 128
+MAX_RECORD_IDS = 2000
 
 
 def _allow_live() -> bool:
@@ -70,22 +77,73 @@ def _norm(q: str) -> str:
     return " ".join(q.split()).casefold()
 
 
+class RequestCache(BaseCache):
+    """Request-local counters over the shared cache; keys and stored responses are unchanged."""
+
+    def __init__(self, shared: ReplayCache):
+        self.shared = shared
+        self.misses = 0
+
+    def lookup(self, prompt: str, llm_string: str):
+        try:
+            result = self.shared.lookup(prompt, llm_string)
+        except CacheMiss:
+            self.misses += 1
+            raise
+        if result is None:
+            self.misses += 1
+        return result
+
+    def update(self, prompt: str, llm_string: str, return_val):
+        self.shared.update(prompt, llm_string, return_val)
+
+    def clear(self, **kwargs):
+        self.shared.clear(**kwargs)
+
+
+class ManagedCaseChat(CaseChat):
+    """Serialize lazy case loading and release SQLite handles after every answer."""
+
+    def __init__(self, ingest_dir: Path, analysis_dir: Path):
+        super().__init__(ingest_dir, analysis_dir)
+        self.generation = str(analysis_dir.resolve())
+        self._answer_lock = threading.Lock()
+
+    def answer(self, *args, **kwargs):
+        with self._answer_lock:
+            try:
+                return super().answer(*args, **kwargs)
+            finally:
+                if self._case is not None:
+                    self._case.conn.close()
+                    self._case = None
+
+
+def _bound(mapping: OrderedDict, limit: int) -> None:
+    while len(mapping) > limit:
+        mapping.popitem(last=False)
+
+
 @dataclass
 class Thread:
     case_id: str
+    generation: str = ""
+    retired: bool = False
     history: list[tuple[str, str]] = field(default_factory=list)
     record_ids: set[int] = field(default_factory=set)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    users: int = 0
+    record_turns: deque[set[int]] = field(default_factory=lambda: deque(maxlen=HISTORY_TURNS))
 
 
 class ChatService:
     def __init__(self, cache_dir: Path | None = None, model_factory: Optional[Callable] = None):
         self.cache_dir = cache_dir
         self.model_factory = model_factory  # tests inject a fake: factory(cache) -> chat model
-        self._chats: dict[tuple[str, str], CaseChat] = {}
+        self._chats: OrderedDict[tuple[str, str], CaseChat] = OrderedDict()
         self._threads: OrderedDict[str, Thread] = OrderedDict()
-        self._caches: dict[Path, ReplayCache] = {}
-        self._probes: dict[tuple[str, str], tuple[int, bool]] = {}
+        self._caches: OrderedDict[Path, ReplayCache] = OrderedDict()
+        self._probes: OrderedDict[tuple[str, str], tuple[tuple[int, int, int], bool]] = OrderedDict()
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ setup
@@ -100,7 +158,9 @@ class ChatService:
             if chat is None:
                 for k in [k for k in self._chats if k[0] == case_id]:
                     del self._chats[k]  # an older analysis version of this case
-                chat = self._chats[key] = CaseChat(ingest_dir, analysis_dir)
+                chat = self._chats[key] = ManagedCaseChat(ingest_dir, analysis_dir)
+            self._chats.move_to_end(key)
+            _bound(self._chats, MAX_CASE_CHATS)
         return chat
 
     def forget(self, case_id: str) -> None:
@@ -108,6 +168,12 @@ class ChatService:
         with self._lock:
             for k in [k for k in self._chats if k[0] == case_id]:
                 del self._chats[k]
+            self._probes.clear()
+            for key, thread in list(self._threads.items()):
+                if thread.case_id == case_id:
+                    thread.retired = True
+                    if not thread.users:
+                        del self._threads[key]
 
     def cache(self, sha: str) -> ReplayCache:
         """The shared cache for answering: records with a key, replays without one."""
@@ -124,9 +190,11 @@ class ChatService:
             c = self._caches.get(path)
             if c is None or c.mode != mode:
                 c = self._caches[path] = ReplayCache(path, mode)
+            self._caches.move_to_end(path)
+            _bound(self._caches, MAX_CACHES)
         return c
 
-    def model(self, cache: ReplayCache):
+    def model(self, cache: BaseCache):
         if self.model_factory is not None:
             return self.model_factory(cache)
         from mapletrace_reason.llm import make_chat_model
@@ -141,8 +209,10 @@ class ChatService:
             path = chat_cache_path(chat.archive_sha256)
         if not path.exists():
             return False
-        size = path.stat().st_size
-        memo = self._probes.get((str(path), question))
+        stat = path.stat()
+        size = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        with self._lock:
+            memo = self._probes.get((str(path), question))
         if memo and memo[0] == size:
             return memo[1]
         try:
@@ -152,7 +222,10 @@ class ChatService:
             ok = False
         except Exception:  # noqa: BLE001 - a broken recording counts as not recorded
             ok = False
-        self._probes[(str(path), question)] = (size, ok)
+        with self._lock:
+            self._probes[(str(path), question)] = (size, ok)
+            self._probes.move_to_end((str(path), question))
+            _bound(self._probes, MAX_PROBES)
         return ok
 
     def status(self, case_id: str, chat: CaseChat) -> dict:
@@ -171,16 +244,29 @@ class ChatService:
         return out
 
     # ------------------------------------------------------------------ answering
-    def _thread(self, case_id: str, thread_id: Optional[str]) -> tuple[str, Thread]:
+    @contextmanager
+    def _thread(self, case_id: str, thread_id: Optional[str], generation: str = ""):
         with self._lock:
-            t = self._threads.get(thread_id or "")
-            if t is None or t.case_id != case_id:
-                thread_id, t = uuid.uuid4().hex, Thread(case_id)
-                self._threads[thread_id] = t
-                while len(self._threads) > MAX_THREADS:
-                    self._threads.popitem(last=False)
-            self._threads.move_to_end(thread_id)
-        return thread_id, t
+            key = thread_id or ""
+            t = self._threads.get(key)
+            if t is None or t.case_id != case_id or t.generation != generation or t.retired:
+                while len(self._threads) >= MAX_THREADS:
+                    idle = next((name for name, value in self._threads.items() if not value.users), None)
+                    if idle is None:
+                        raise ChatError(429, "chat_busy", "All chat slots are busy. Try again later.")
+                    del self._threads[idle]
+                key, t = uuid.uuid4().hex, Thread(case_id, generation=generation)
+                self._threads[key] = t
+            self._threads.move_to_end(key)
+            t.users += 1
+        try:
+            with t.lock:
+                yield key, t
+        finally:
+            with self._lock:
+                t.users -= 1
+                if t.retired and not t.users:
+                    self._threads.pop(key, None)
 
     def ask(self, case_id: str, chat: CaseChat, message: str, thread_id: Optional[str] = None) -> dict:
         question = " ".join((message or "").split())
@@ -189,9 +275,8 @@ class ChatService:
         if len(question) > MAX_MESSAGE:
             raise ChatError(400, "message_too_long", f"Keep questions under {MAX_MESSAGE} characters.")
         suggested = next((q for q in chat.suggestions if _norm(q) == _norm(question)), None)
-        thread_id, t = self._thread(case_id, thread_id)
-        cache = self.cache(chat.archive_sha256)
-        with t.lock:
+        cache = RequestCache(self.cache(chat.archive_sha256))
+        with self._thread(case_id, thread_id, getattr(chat, "generation", "")) as (thread_id, t):
             before = cache.misses
             try:
                 if suggested:  # standalone, so the recorded answer replays in any thread
@@ -210,9 +295,10 @@ class ChatService:
             except ChatError:
                 raise
             except Exception as exc:  # noqa: BLE001 - report model and network failures without a stack trace
-                raise ChatError(502, "model_error", f"The model call failed ({type(exc).__name__}). Try again.") from None
+                raise ChatError(502, "model_error", "The model call failed. Try again.") from None
             t.history = (t.history + [(question, ans.content)])[-HISTORY_TURNS:]
-            t.record_ids |= set(ans.record_ids)
+            t.record_turns.append(set(sorted(ans.record_ids)[-MAX_RECORD_IDS:]))
+            t.record_ids = set().union(*t.record_turns)
         return {"thread_id": thread_id, "message": ans.message(), "suggested": bool(suggested),
                 "replayed": cache.misses == before, "model_calls": ans.model_calls,
                 "steps": ans.steps}
