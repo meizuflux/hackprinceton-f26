@@ -554,10 +554,10 @@
   cursor: pointer;
 }
 
-/* Keep the switch clear of the replay controls when the review dock narrows the board. */
-@media (min-width: 901px) and (max-width: 1120px) {
-  .case-board-panel:has(.replay-hud) .board-view-switch {
-    top: calc(var(--topbar-clearance-y, 68px) + 44px);
+@media (min-width: 901px) and (max-width: 1200px) {
+  .case-board-panel:has(.replay-chip):has(.review-dock.is-open)
+    .board-view-switch {
+    top: calc(var(--topbar-clearance-y, 68px) + 46px);
   }
 }
 .thread-label:focus-visible {

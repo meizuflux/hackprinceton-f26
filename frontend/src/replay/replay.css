@@ -245,10 +245,10 @@
   }
 }
 
-/* At compact docked widths, reserve the top row for the view switch. */
-@media (min-width: 901px) and (max-width: 1120px) {
+@media (min-width: 901px) and (max-width: 1440px) {
   .case-board-panel:has(.review-dock.is-open) .replay-hud {
-    width: min(340px, calc(100% - 96px));
+    top: calc(var(--topbar-clearance-y, 68px) + 48px);
+    max-height: calc(100% - var(--topbar-clearance-y, 68px) - 238px);
   }
 }
 
