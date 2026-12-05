@@ -10,10 +10,12 @@ export function submitToChat(
   caseId: string,
   text: string,
   available: boolean,
+  live: boolean,
+  recordedSuggestion = false,
   onAsk: () => void,
 ) {
   const question = text.trim();
-  if (!question || !available) return false;
+  if (!question || !available || (!live && !recordedSuggestion)) return false;
   queueQuestion(caseId, question);
   onAsk();
   return true;
@@ -35,12 +37,25 @@ export function AskWidget({
   const chat = useCaseChat(caseId);
   const [draft, setDraft] = useState("");
   const available = chat.status?.available === true;
+  const enabled = available && chat.live;
+  const replayOnly =
+    chat.status?.reason?.toLowerCase().includes("replay-only") ?? false;
   const recorded = (chat.status?.suggestions ?? []).filter(
     (s) => s.recorded || chat.live,
   );
 
-  const submit = (text: string) => {
-    if (submitToChat(caseId, text, available, onAsk)) setDraft("");
+  const submit = (text: string, recordedSuggestion = false) => {
+    if (
+      submitToChat(
+        caseId,
+        text,
+        available,
+        chat.live,
+        recordedSuggestion,
+        onAsk,
+      )
+    )
+      setDraft("");
   };
 
   return (
@@ -68,7 +83,7 @@ export function AskWidget({
                 type="button"
                 className="ask-chip"
                 title={s.question}
-                onClick={() => submit(s.question)}
+                onClick={() => submit(s.question, s.recorded)}
               >
                 {s.question}
               </button>
@@ -86,20 +101,33 @@ export function AskWidget({
           value={draft}
           maxLength={1000}
           onChange={(event) => setDraft(event.target.value)}
-          disabled={!available}
+          disabled={!enabled}
           placeholder={
-            available ? "Ask about the evidence…" : "Chat is unavailable"
+            !available
+              ? "Chat is unavailable"
+              : chat.live
+                ? "Ask about the evidence…"
+                : replayOnly
+                  ? "Live questions are disabled on this server"
+                  : "Typing needs an API key on the server"
           }
         />
         <button
           type="submit"
           className="ask-send"
           aria-label="Send question"
-          disabled={!draft.trim() || !available}
+          disabled={!draft.trim() || !enabled}
         >
           <ArrowUp size={15} />
         </button>
       </div>
+      {available && !chat.live && (
+        <p className="ask-note">
+          {replayOnly
+            ? "Replay-only: choose a recorded question to hear its answer."
+            : "Only recorded answers are available without a server API key."}
+        </p>
+      )}
     </form>
   );
 }
