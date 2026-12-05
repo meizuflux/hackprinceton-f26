@@ -303,13 +303,16 @@ def test_committed_kestrel_snapshot_chat_replay_smoke(read_only_api, monkeypatch
     cache = appmod.chat_service.cache(archive_sha)
     assert cache.mode == "replay"
 
-    for suggestion in suggestions:
+    for index, suggestion in enumerate(suggestions):
         response = client.post("/cases/kestrel-demo/chat", json={"message": suggestion["question"]})
         assert response.status_code == 200, response.text
         result = response.json()
         assert result["replayed"] is True
         unknowns = result["message"]["unknowns"]
-        assert all(len(value.strip()) > 1 for value in unknowns)
+        assert isinstance(unknowns, list)
+        assert all(isinstance(value, str) and len(value.strip()) > 1 for value in unknowns)
+        if index == 3:
+            assert unknowns, "the fourth recorded answer should retain its unknowns"
     assert cache.stats()["misses"] == 0
 
 

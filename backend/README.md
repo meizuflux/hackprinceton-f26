@@ -13,7 +13,7 @@ upload.zip ──► mapletrace_ingest ──► case.db ──► mapletrace_re
 - **`mapletrace_reason`:** the logical reasoning pipeline. It uses traditional ML and rules, plus an optional LangChain deep-agent investigator.
 - **`mapletrace_api`:** the HTTP service the frontend calls.
 
-**The backend is authoritative.** `case.db`, `board.json` and `analysis.json` are the source of truth for case data. The frontend's `CaseData` types are a view of that data, not a contract the backend must match. When the two disagree, the frontend adapter changes. See "Backend" in [`AGENTS.md`](../AGENTS.md).
+The backend owns case data in `case.db`, `board.json`, and `analysis.json`. The frontend adapter maps those outputs to `CaseData`.
 
 ## Quick start
 
@@ -65,7 +65,7 @@ All 57 files parse: about 5,600 records, 5,339 of them timestamped. All 56 `MANI
 - **Phone exports:** attributed to their custodian, with direction resolving sender and recipient.
 - **Calendar and location:** the calendar yields 224 events, and the semantic location history yields 509 visits and movements, with low-confidence items flagged.
 
-The Kestrel ZIP is exercised by `tests/test_formats.py`, `tests/test_reason.py`, `tests/test_ml.py`, `tests/test_media.py`, `tests/test_vision.py`, and `tests/test_label_llm.py`. The demo install and chat entry points are covered by `tests/test_demo_install.py`, `tests/test_api_controls.py`, and `tests/test_chat.py`.
+The Kestrel ZIP is exercised by `tests/test_formats.py`, `tests/test_reason.py`, `tests/test_ml.py`, `tests/test_media.py`, `tests/test_vision.py`, and `tests/test_label_llm.py`. Demo install and chat are covered by `tests/test_demo_install.py`, `tests/test_api_controls.py`, and `tests/test_chat.py`. The committed-snapshot smoke test in `tests/test_api_controls.py` installs Kestrel, checks the audit chain and trace, and replays all four recorded answers.
 
 ## Pipeline
 
