@@ -245,6 +245,13 @@
   }
 }
 
+/* At compact docked widths, reserve the top row for the view switch. */
+@media (min-width: 901px) and (max-width: 1120px) {
+  .case-board-panel:has(.review-dock.is-open) .replay-hud {
+    width: min(340px, calc(100% - 96px));
+  }
+}
+
 /* New cards and threads fade and settle in as the run reveals them. Uses the
    independent `scale` property so React Flow's transform is untouched. */
 @keyframes replay-enter {

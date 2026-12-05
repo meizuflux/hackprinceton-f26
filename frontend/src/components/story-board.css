@@ -555,6 +555,18 @@
   cursor: pointer;
 }
 
+/* Keep the switch clear of the replay controls when the review dock narrows the board. */
+@media (min-width: 901px) and (max-width: 1120px) {
+  .case-board-panel:has(.replay-hud) .board-view-switch {
+    top: calc(var(--topbar-clearance-y, 68px) + 44px);
+  }
+}
+.thread-label:focus-visible {
+  outline: 2px solid var(--focus-ring, #8ed5ff);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
 /* On narrow boards the centred switch would collide with the run summary chip pinned beside the toolbar, so it
    drops one row below the chip. */
 @media (max-width: 700px) {

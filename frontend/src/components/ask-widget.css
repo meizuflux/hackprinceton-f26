@@ -114,6 +114,8 @@
 }
 .ask-box:focus-within {
   border-color: var(--brand-border);
+  outline: 2px solid var(--focus-ring, #8ed5ff);
+  outline-offset: 2px;
 }
 .ask-box svg:first-child {
   flex: none;
@@ -155,6 +157,10 @@
   opacity: 0.35;
   cursor: default;
 }
+.ask-send:focus-visible {
+  outline: 2px solid var(--focus-ring, #8ed5ff);
+  outline-offset: 2px;
+}
 @media (prefers-reduced-motion: reduce) {
   .ask-widget,
   .ask-widget .ask-chips li {
@@ -167,6 +173,17 @@
      rather than the scrolling panel's. */
   .ask-widget {
     bottom: calc(100% - 100dvh + var(--ask-bottom));
+  }
+}
+@media (min-width: 901px) and (max-width: 1120px) {
+  .case-board-panel:has(> .ask-widget):has(.review-dock.is-open) {
+    --ask-left: 16px;
+    --ask-right: 16px;
+    --ask-bottom: calc(22px + max(var(--minimap-height, 146px), 146px));
+  }
+  .case-board-panel:has(> .ask-widget):has(.review-dock.is-open) .ask-widget {
+    --ask-width: min(340px, calc(100% - var(--ask-dock) - 32px));
+    left: calc((100% - var(--ask-dock) - var(--ask-width)) / 2);
   }
 }
 @media (max-width: 540px) {
