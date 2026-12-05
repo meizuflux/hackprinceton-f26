@@ -119,6 +119,14 @@ input::placeholder {
   background: var(--brand-400);
   color: var(--brand-ink);
 }
+.workspace-loading {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+}
 .button,
 .text-button,
 .icon-button {

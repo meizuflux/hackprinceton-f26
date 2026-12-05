@@ -20,6 +20,7 @@ import {
   videoSrc,
 } from "./media-card";
 import { MediaInspector, mediaNodeFor } from "./MediaInspector";
+import { StoryCardNode, type StoryCardData } from "./StoryCard";
 import { summarize, emptyProgress } from "../replay/trace";
 import { itemRevealed, revealCase, withheldVision } from "../replay/reveal";
 
@@ -128,6 +129,62 @@ describe("media card rendering", () => {
     expect(mediaNodeFor(nodes, { kind: "source", id: "EV-999:row=1" })).toBe(
       undefined,
     );
+  });
+
+  it("renders a compact media thumbnail on collapsed story cards and full media when expanded", () => {
+    const baseStory: StoryCardData = {
+      label: "CCTV clip",
+      type: "event",
+      summary: "summary text",
+      citations: ["EV-022"],
+      media: video,
+      caseId: "c1",
+      width: 196,
+      height: 96,
+      excerpts: [],
+      hiddenNeighbours: 0,
+      onToggle: () => {},
+      onCollapse: () => {},
+      onInspect: () => {},
+      onShowConnections: () => {},
+    };
+    const collapsed = renderToStaticMarkup(
+      <ReactFlowProvider>
+        <StoryCardNode
+          {...({
+            id: "s1",
+            data: baseStory,
+          } as unknown as Parameters<typeof StoryCardNode>[0])}
+        />
+      </ReactFlowProvider>,
+    );
+    expect(collapsed).toContain("story-card-thumb");
+    expect(collapsed).toContain("<video");
+
+    const expanded = renderToStaticMarkup(
+      <ReactFlowProvider>
+        <StoryCardNode
+          {...({
+            id: "s1",
+            data: { ...baseStory, expanded: true },
+          } as unknown as Parameters<typeof StoryCardNode>[0])}
+        />
+      </ReactFlowProvider>,
+    );
+    expect(expanded).toContain("pin-media");
+    expect(expanded).toContain("1:01");
+  });
+
+  it("renders an unavailable fallback in MediaInspector when no file URL is available", async () => {
+    const { api } = await import("../api/client");
+    const spy = vi.spyOn(api, "evidenceFileUrl").mockReturnValueOnce(undefined);
+    const html = renderToStaticMarkup(
+      <MediaInspector node={node(video) as never} caseId="c1" />,
+    );
+    expect(html).toContain("inspector-media-fallback");
+    expect(html).toContain("The video could not be loaded.");
+    expect(html).not.toContain("Open original file");
+    spy.mockRestore();
   });
 });
 

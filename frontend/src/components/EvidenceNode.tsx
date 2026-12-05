@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { paperOutline } from "./paper-note";
 import { formatCaseTime } from "./presentation";
@@ -12,22 +12,13 @@ import {
   ArrowUpRight,
   AlertTriangle,
   HelpCircle,
-  Play,
-  Camera,
-  ImageOff,
   Sparkles,
 } from "lucide-react";
 import { cardKind, markedOrigin } from "./board-colors";
 import { OriginBadge } from "./OriginBadge";
 import type { MediaInfo, Origin } from "../api/types";
-import { api } from "../api/client";
-import {
-  formatDuration,
-  mediaAlt,
-  mediaDevice,
-  mediaKindLabel,
-  videoSrc,
-} from "./media-card";
+import { mediaDevice } from "./media-card";
+import { MediaFrame } from "./MediaFrame";
 import { cardVariant } from "./board-layout";
 
 export type PinData = {
@@ -74,63 +65,6 @@ export function kindWord(type: string, subtitle?: string, origin?: Origin) {
   const sub = subtitle?.trim();
   if (markedOrigin(origin) || !sub || sub.length > 18) return type;
   return sub;
-}
-
-function MediaFrame({ data, media }: { data: PinData; media: MediaInfo }) {
-  const [failed, setFailed] = useState(false);
-  const url =
-    data.caseId !== undefined
-      ? api.evidenceFileUrl(data.caseId, media.evidenceId, { inline: true })
-      : undefined;
-  const duration = formatDuration(media.durationS);
-  const KindIcon = media.kind === "video" ? Play : Camera;
-  return (
-    <div className={`pin-media is-${media.kind}`}>
-      {url && !failed ? (
-        media.kind === "video" ? (
-          <video
-            src={videoSrc(url, media.durationS)}
-            preload="metadata"
-            muted
-            playsInline
-            draggable={false}
-            aria-label={mediaAlt(data.label, media.kind)}
-            onError={() => setFailed(true)}
-          />
-        ) : (
-          <img
-            src={url}
-            alt={mediaAlt(data.label, media.kind)}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={() => setFailed(true)}
-          />
-        )
-      ) : (
-        <span
-          className="pin-media-missing"
-          role="img"
-          aria-label="Media unavailable"
-        >
-          <ImageOff size={22} aria-hidden="true" />
-          <span>Preview unavailable</span>
-        </span>
-      )}
-      <span className="pin-media-kind">
-        <KindIcon size={11} strokeWidth={2.4} aria-hidden="true" />
-        {mediaKindLabel(media.kind)}
-      </span>
-      {media.kind === "video" && url && !failed && (
-        <span className="pin-media-play" aria-hidden="true">
-          <Play size={16} fill="currentColor" strokeWidth={0} />
-        </span>
-      )}
-      {media.kind === "video" && duration && (
-        <span className="pin-media-duration">{duration}</span>
-      )}
-    </div>
-  );
 }
 
 const SIDES = [Position.Top, Position.Right, Position.Bottom, Position.Left];
@@ -298,7 +232,13 @@ export const EvidenceNode = memo(function EvidenceNode({
           </span>
         )}
       </div>
-      {data.media && <MediaFrame data={data} media={data.media} />}
+      {data.media && (
+        <MediaFrame
+          media={data.media}
+          caseId={data.caseId}
+          label={data.label}
+        />
+      )}
       {titleBlock}
       {data.media ? (
         <p className="pin-subtitle" title={mediaDevice(data.media)}>

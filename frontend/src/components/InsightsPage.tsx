@@ -698,8 +698,8 @@ function EvidencePanel({
                     Each is one possibility; none is a finding.
                   </p>
                   <ul>
-                    {item.possibleReasons.map((reason, index) => (
-                      <li key={index}>{reason}</li>
+                    {item.possibleReasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
                     ))}
                   </ul>
                   {item.resolvingEvidence.length > 0 && (
@@ -1170,8 +1170,10 @@ function InferenceCard({ item, ctx }: { item: Insight; ctx: PanelContext }) {
             {(showAll
               ? observations
               : observations.slice(0, OBSERVATIONS_SHOWN)
-            ).map((observation, index) => (
-              <li key={index}>
+            ).map((observation) => (
+              <li
+                key={`${observation.text}-${observation.citations.join(",")}`}
+              >
                 <span>{observation.text}</span>
                 <CitationLinks ids={observation.citations} ctx={ctx} bare />
               </li>

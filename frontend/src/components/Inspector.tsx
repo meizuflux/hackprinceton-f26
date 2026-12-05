@@ -11,6 +11,12 @@ import { useEffect, useRef } from "react";
 import { isMock } from "../api/client";
 import type { CaseData } from "../api/types";
 import { MediaInspector, mediaNodeFor } from "./MediaInspector";
+import {
+  cardSummary,
+  cardTitle,
+  rawLabelNote,
+  sourceFileLabel,
+} from "./readable";
 import { relationshipLabel } from "./relationships";
 import { plainCounts } from "./headline";
 import {
@@ -121,34 +127,45 @@ export function Inspector({
         Number(b.id === selection.sourceId) -
         Number(a.id === selection.sourceId),
     );
-  const title = "label" in item ? item.label : item.title;
-  const score = "score" in item ? item.score : undefined;
   const edge =
     selection.kind === "edge" ? (item as CaseData["edges"][number]) : undefined;
+  const node =
+    selection.kind === "node" ? (item as CaseData["nodes"][number]) : undefined;
+  const title = node
+    ? cardTitle(node)
+    : "label" in item
+      ? item.label
+      : item.title;
+  const rawLabel = node ? rawLabelNote(node) : undefined;
+  const score = "score" in item ? item.score : undefined;
   const connector = edge?.directed ? " → " : " — ";
+  const sourceNode = edge
+    ? data.nodes.find((entry) => entry.id === edge.source)
+    : undefined;
+  const targetNode = edge
+    ? data.nodes.find((entry) => entry.id === edge.target)
+    : undefined;
   const description = edge
     ? [
-        data.nodes.find((entry) => entry.id === edge.source)?.label ??
-          edge.source,
+        sourceNode ? cardTitle(sourceNode) : edge.source,
         edge.label,
-        data.nodes.find((entry) => entry.id === edge.target)?.label ??
-          edge.target,
+        targetNode ? cardTitle(targetNode) : edge.target,
       ].join(connector)
-    : "summary" in item
-      ? item.summary
-      : "description" in item
-        ? item.description
-        : "text" in item
-          ? item.text
-          : item.type;
+    : node
+      ? cardSummary(node)
+      : "summary" in item
+        ? item.summary
+        : "description" in item
+          ? item.description
+          : "text" in item
+            ? item.text
+            : item.type;
   const gap =
     selection.kind === "gap" ? (item as CaseData["gaps"][number]) : undefined;
   const suggestion =
     selection.kind === "suggestion"
       ? (item as CaseData["suggestions"][number])
       : undefined;
-  const node =
-    selection.kind === "node" ? (item as CaseData["nodes"][number]) : undefined;
   const linkedGap = node?.gapId
     ? data.gaps.find((entry) => entry.id === node.gapId)
     : undefined;
@@ -202,7 +219,11 @@ export function Inspector({
   const claimName = (claim: string) => {
     const referencedNode = data.nodes.find((entry) => entry.id === claim);
     const referencedInsight = data.insights.find((entry) => entry.id === claim);
-    return referencedNode?.label ?? referencedInsight?.title ?? claim;
+    return (
+      (referencedNode ? cardTitle(referencedNode) : undefined) ??
+      referencedInsight?.title ??
+      claim
+    );
   };
 
   return (
@@ -218,6 +239,14 @@ export function Inspector({
             <ArrowLeft size={14} /> {backLabel}
           </button>
           <h2>{title}</h2>
+          {rawLabel && (
+            <p
+              className="inspector-raw-label"
+              title="Label in the original record"
+            >
+              {rawLabel}
+            </p>
+          )}
         </div>
         <button
           className="icon-button"
@@ -403,7 +432,9 @@ export function Inspector({
               >
                 <summary>
                   <span>
-                    <strong>{source.path}</strong>
+                    <strong title={source.path}>
+                      {sourceFileLabel(source)}
+                    </strong>
                     <small>{source.kind}</small>
                   </span>
                   <ChevronDown size={16} aria-hidden="true" />
