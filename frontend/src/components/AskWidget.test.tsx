@@ -56,6 +56,7 @@ describe("AskWidget", () => {
       'class="ask-send" aria-label="Send question" disabled=""',
     );
     expect(html).toContain('class="ask-chip"');
+    expect(html).toContain('aria-label="Recorded questions"');
     expect(html).toContain(
       "Replay-only: choose a recorded question to hear its answer.",
     );

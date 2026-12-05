@@ -606,6 +606,11 @@
     top: calc(var(--topbar-clearance-y, 68px) + 46px);
   }
 }
+@media (min-width: 701px) and (max-width: 900px) {
+  .case-board-panel:has(.replay-chip) .board-view-switch {
+    top: calc(var(--topbar-clearance-y, 68px) + 46px);
+  }
+}
 .thread-label:focus-visible {
   outline: 2px solid var(--focus-ring, #8ed5ff);
   outline-offset: 3px;
