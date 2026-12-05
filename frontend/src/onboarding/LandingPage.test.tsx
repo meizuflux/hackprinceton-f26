@@ -42,4 +42,10 @@ describe("landing demo recovery", () => {
       retryButton(render({ opening: true, error: "Temporary failure." })),
     ).toContain("disabled");
   });
+
+  it("discloses mock mode and that ZIP contents are never read", () => {
+    const html = render();
+    expect(html).toContain("ZIP contents are never read");
+    expect(html).toContain("mock adapter");
+  });
 });
