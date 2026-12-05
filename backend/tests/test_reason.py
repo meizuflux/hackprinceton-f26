@@ -250,11 +250,14 @@ def test_llm_claims_and_agent_tools_are_guarded(sample):
     tools = run.build_tools(R, [], created)
     bad = json.loads(tools["record_insight"]("x", [{"text": "made up", "record_ids": [999999]}], "y", [], [], [], [], "high"))
     assert "error" in bad and not created
+    bad_shape = json.loads(tools["record_insight"]("x", ["not an observation"], "y", [], [], [], [], "high"))
+    assert "error" in bad_shape and not created
     rid = next(iter(case.records))
-    ok = json.loads(tools["record_insight"]("Real", [{"text": "a record", "record_ids": [rid]}], "something", [], [], [], [],
+    ok = json.loads(tools["record_insight"]("Real", [{"text": "a record", "record_ids": ["invalid", rid]}], "something", [], [], [], "Uncertain",
                                             "high"))
     assert ok["ok"] and created[0].citations[0]["record_id"] == rid
     assert created[0].data["confidence"] == "medium", "one source cannot be high confidence"
+    assert created[0].data["limitations"][0] == "Uncertain"
     assert json.loads(tools["search_records"]("Vance"))
 
 
