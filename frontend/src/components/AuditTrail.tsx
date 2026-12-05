@@ -299,8 +299,9 @@ export function AuditChainFailure({
 
 /** Step payload as labelled fields, long hashes shortened (full value on hover). */
 function AuditFields({ value }: { value: Record<string, unknown> }) {
-  const fields = Object.entries(value).map(([key, field]) => [
-    words(key),
+  const fields = Object.entries(value).map(([rawKey, field]) => [
+    rawKey,
+    words(rawKey),
     field === null
       ? "none"
       : typeof field === "object"
@@ -309,9 +310,9 @@ function AuditFields({ value }: { value: Record<string, unknown> }) {
   ]);
   return (
     <dl className="audit-fields">
-      {fields.map(([key, text]) => (
-        <div key={key}>
-          <dt>{key}</dt>
+      {fields.map(([rawKey, label, text]) => (
+        <div key={rawKey}>
+          <dt>{label}</dt>
           <dd title={text.length > 24 ? text : undefined}>
             {/^[0-9a-f]{32,}$/i.test(text) ? `${text.slice(0, 16)}…` : text}
           </dd>
