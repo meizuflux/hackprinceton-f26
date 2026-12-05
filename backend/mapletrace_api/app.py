@@ -53,6 +53,7 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
+from mapletrace_api.storage import atomic_destination, seed_cache
 from mapletrace_ingest.intake import ExtractionBudget, Limits, copy_zip_member
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
@@ -162,6 +163,7 @@ def _guard(request: Request, limiter: _RateLimiter, *, require_token: bool = Tru
             raise ApiError(401, "unauthorized", "a valid bearer token is required")
     if not limiter.allow(_client_key(request)):
         raise ApiError(429, "rate_limited", "too many requests; try again later")
+    request.state.policy_checked = True
 # Import-time analysis (investigator and verifier) and image descriptions; see mapletrace_reason/models.py.
 INVESTIGATOR = models.resolve("investigator")
 VISION = models.resolve("vision")
@@ -201,7 +203,6 @@ class PolicyRoute(APIRoute):
                         if "case_id" in request.path_params:
                             meta = _read_json(_case_dir(request.path_params["case_id"]) / "case.json")
                             _analysis_policy(meta)
-                request.state.policy_checked = True
             return await handler(request)
         return guarded
 
@@ -349,15 +350,16 @@ def _combined_zip(case_dir: Path, uploads: list[dict], version: int) -> Path:
         return case_dir / "uploads" / uploads[0]["stored"]
     out = case_dir / "uploads" / f"combined_v{version}.zip"
     budget = ExtractionBudget(Limits())
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for u in uploads:
-            prefix = Path(u["stored"]).stem
-            with zipfile.ZipFile(case_dir / "uploads" / u["stored"]) as src:
-                for info in src.infolist():
-                    if not info.is_dir():
-                        budget.reserve(info)
-                        with z.open(f"{prefix}/{info.filename}", "w", force_zip64=True) as target:
-                            copy_zip_member(src, info, target)
+    with atomic_destination(out) as temporary:
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as z:
+            for u in uploads:
+                prefix = Path(u["stored"]).stem
+                with zipfile.ZipFile(case_dir / "uploads" / u["stored"]) as src:
+                    for info in src.infolist():
+                        if not info.is_dir():
+                            budget.reserve(info)
+                            with z.open(f"{prefix}/{info.filename}", "w", force_zip64=True) as target:
+                                copy_zip_member(src, info, target)
     return out
 
 
@@ -403,7 +405,7 @@ def _llm_config(meta: dict, case_dir: Optional[Path] = None) -> Optional[dict]:
                 for source in cache_path(sha).parent.glob(f"*{sha}.jsonl"):
                     target = root / source.name
                     if not target.exists():
-                        shutil.copyfile(source, target)
+                        seed_cache(source, target)
         config["cache_dir"] = str(root)
     return config
 

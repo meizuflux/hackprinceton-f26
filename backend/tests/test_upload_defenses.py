@@ -162,3 +162,59 @@ def test_chat_services_are_separate_for_identical_archives(api):
     first, second = (appmod._case_chat_service(case_id) for case_id in ("first", "second"))
     assert first is not second
     assert first.cache_dir != second.cache_dir
+
+
+def test_unlisted_route_still_runs_its_guard(api):
+    from fastapi import Request
+
+    appmod, client = api
+    appmod.API_TOKEN = "secret"
+
+    @appmod.app.post("/synthetic")
+    def synthetic(request: Request):
+        appmod._guard(request, appmod.UPLOAD_LIMITER)
+        return {"ok": True}
+
+    _assert_envelope(client.post("/synthetic"), 401, "unauthorized")
+
+
+def test_interrupted_combination_never_publishes(api, tmp_path, monkeypatch):
+    appmod, _ = api
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    for name in ("first.zip", "second.zip"):
+        with zipfile.ZipFile(uploads / name, "w") as archive:
+            archive.writestr("tiny.txt", b"hello")
+    original_copy = appmod.copy_zip_member
+    calls = []
+
+    def interrupted(*args):
+        calls.append(1)
+        if len(calls) == 2:
+            raise IntakeError("interrupted")
+        return original_copy(*args)
+
+    monkeypatch.setattr(appmod, "copy_zip_member", interrupted)
+    with pytest.raises(IntakeError):
+        appmod._combined_zip(tmp_path, [{"stored": "first.zip"}, {"stored": "second.zip"}], 2)
+    assert sorted(p.name for p in uploads.iterdir()) == ["first.zip", "second.zip"]
+
+
+def test_interrupted_seed_does_not_shadow_frozen_recording(tmp_path, monkeypatch):
+    from mapletrace_api import storage
+
+    source, destination = tmp_path / "frozen.jsonl", tmp_path / "local" / "cache.jsonl"
+    source.write_bytes(b"complete recording")
+
+    def interrupted(source, destination):
+        destination.write_bytes(b"partial")
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.shutil, "copyfile", interrupted)
+        with pytest.raises(OSError):
+            storage.seed_cache(source, destination)
+    assert not destination.exists()
+    assert not list(destination.parent.iterdir())
+    storage.seed_cache(source, destination)
+    assert destination.read_bytes() == source.read_bytes()

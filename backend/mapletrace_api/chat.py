@@ -23,13 +23,13 @@ import json
 import os
 import sys
 import threading
-import shutil
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from mapletrace_api.storage import seed_cache
 from mapletrace_reason.chat import HISTORY_TURNS, CaseChat
 from mapletrace_reason import models
 from mapletrace_reason.llm_cache import CACHE_DIR, CacheMiss, ReplayCache
@@ -118,7 +118,7 @@ class ChatService:
             if self.cache_dir is not None and not path.exists() and fallback.exists():
                 if mode == "record":
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(fallback, path)
+                    seed_cache(fallback, path)
                 else:
                     path = fallback
             c = self._caches.get(path)
