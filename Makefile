@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help frontend-install frontend-dev frontend-build frontend-test frontend-preview frontend-format \
-	hooks-setup hooks-test \
+.PHONY: help frontend-install frontend-dev frontend-build frontend-build-mock frontend-test frontend-preview frontend-format frontend-format-check \
+	hooks-setup hooks-test policy-test \
 	data-install data-generate data-verify data-truth backend-install backend-test backend-typecheck backend-ingest-kestrel \
 	backend-analyze-kestrel backend-serve backend-seed-kestrel backend-llm-record backend-vision-record backend-label-record backend-demo-snapshot backend-chat-record dev \
 	docker-up docker-down docker-logs vultr-deploy vultr-test
@@ -17,18 +17,22 @@ VULTR_ARGS ?=
 help:
 	@echo "make frontend-install  Install locked dependencies"
 	@echo "make frontend-dev      Start Vite at http://localhost:5173"
-	@echo "make frontend-build    Build the frontend into frontend/dist/"
+	@echo "make frontend-build    Build the frontend for /api (override VITE_API_BASE_URL to change it)"
+	@echo "make frontend-build-mock  Build the fixture-only frontend into frontend/dist/"
 	@echo "make frontend-test     Run contract tests"
 	@echo "make frontend-preview  Preview the production build"
 	@echo "make frontend-format   Format source files"
+	@echo "make frontend-format-check  Check source formatting without writing files"
 	@echo "make hooks-setup       Install the pinned Impeccable hook engine (checksum-verified)"
 	@echo "make hooks-test        Run the Codex hook routing tests"
+	@echo "make policy-test       Check frozen replay assets and repository boundaries"
 	@echo "make data-install      Install generator dependencies with uv (UV=uv)"
 	@echo "make data-generate     Regenerate the synthetic Kestrel case in cases/kestrel/"
 	@echo "make data-verify       Rebuild the case in a temp dir and check every file hash"
 	@echo "make data-truth        Write the answer key to .truth/kestrel/ (git-ignored; scoring only)"
 	@echo "make backend-install   Sync backend/.venv from backend/uv.lock with uv (Python 3.12, dev group included)"
 	@echo "make backend-test      Run backend tests, including a full Kestrel ingestion"
+	@echo "make backend-typecheck  Check backend and test types with ty"
 	@echo "make backend-ingest-kestrel  Ingest the Kestrel upload ZIP into backend/runs/kestrel/"
 	@echo "make backend-analyze-kestrel Run the reasoning pipeline on backend/runs/kestrel/"
 	@echo "make backend-serve     Start the API at http://127.0.0.1:8000"
@@ -51,8 +55,12 @@ frontend-install:
 frontend-dev:
 	cd frontend && bun run --bun dev --host 127.0.0.1 --port 5173 --strictPort
 
+VITE_API_BASE_URL ?= /api
 frontend-build:
-	cd frontend && bun run --bun build
+	cd frontend && VITE_API_BASE_URL="$(VITE_API_BASE_URL)" bun run --bun build
+
+frontend-build-mock:
+	cd frontend && VITE_API_BASE_URL=mock bun run --bun build
 
 frontend-test:
 	cd frontend && bun run --bun test
@@ -63,11 +71,18 @@ frontend-preview:
 frontend-format:
 	cd frontend && bun run --bun format
 
+frontend-format-check:
+	cd frontend && bun run --bun format:check
+
 hooks-setup:
 	.agents/skills/impeccable/scripts/impeccable engine-probe
 
 hooks-test:
 	sh .codex/hooks/test-codex-hook.sh
+
+policy-test:
+	$(PYTHON) scripts/policy/check.py
+	$(PYTHON) -m unittest scripts.policy.test_check
 
 data-install:
 	$(UV) sync --locked --script $(GENERATOR)
