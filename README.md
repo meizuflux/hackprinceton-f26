@@ -233,11 +233,11 @@ make docker-down               # stop; case data is kept
 Open [localhost:5173](http://localhost:5173). `compose.yaml` runs two services:
 
 - **`backend`:** FastAPI on port 8000 inside the Compose network only, built from the repository root with `backend/Dockerfile` and run as a non-root user. The root `.dockerignore` is an allowlist (backend code, `backend/demo/`, `backend/llm_cache/` and the Kestrel upload ZIP).
-- **`frontend`:** the production build with `VITE_API_BASE_URL=/api`, served by Caddy on `127.0.0.1:5173`. Caddy proxies `/api/` to the backend, stripping the prefix as Vite does, accepts requests up to 100 MiB and allows 600 seconds for backend response headers. It starts once the backend is healthy.
+- **`frontend`:** the production build with `VITE_API_BASE_URL=/api`, served by Caddy on `127.0.0.1:5173`. Caddy strips the `/api/` prefix and accepts request bodies up to 105 MiB, leaving room for multipart headers around the backend's 100 MiB file limit. It starts once the backend is healthy.
 
 Kestrel uses the checked-in analysis snapshot and chat cache so the demo and its four recorded questions replay deterministically with no API keys. Case data lives in the `mapletrace-data` volume at `/data`; it survives `make docker-down` and is removed by `docker compose down -v`.
 
-Compose reads `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` (optional) and the per-role model settings (`MAPLETRACE_INVESTIGATOR_MODEL`, default `anthropic:claude-sonnet-5-5`, plus `MAPLETRACE_CHAT_MODEL`, `MAPLETRACE_VISION_MODEL` and `MAPLETRACE_LABELS_MODEL`; see `backend/README.md`, "Choosing models") from your shell or a git-ignored root `.env`; never commit keys. `MAPLETRACE_DATA`, `MAPLETRACE_MAX_UPLOAD_MB=100` and `MAPLETRACE_CORS` are set in `compose.yaml`. If you raise the upload limit, also raise `max_size` in `frontend/Caddyfile`.
+Compose reads the optional `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` and the per-role model settings from your shell or a git-ignored root `.env`. See [Choosing models](backend/README.md#choosing-models).
 
 For a mock-only frontend without a backend: `docker build --build-arg VITE_API_BASE_URL=mock -t mapletrace-mock frontend`, then `docker run --rm -p 127.0.0.1:5173:80 mapletrace-mock`.
 

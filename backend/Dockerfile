@@ -6,7 +6,7 @@
 #   /app/cases/kestrel/kestrel_case_upload.zip
 FROM ghcr.io/astral-sh/uv:0.13.8 AS uv
 
-FROM python:3.12-slim
+FROM python:3.12.16-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -1,5 +1,6 @@
 {$MAPLETRACE_DOMAIN::80} {
 	root * /srv
+	encode zstd gzip
 
 	# Security headers on every response of the public demo.
 	header {
@@ -7,8 +8,15 @@
 		X-Frame-Options SAMEORIGIN
 		Referrer-Policy strict-origin-when-cross-origin
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-		Strict-Transport-Security "max-age=31536000"
 	}
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000"
+
+	@built_assets {
+		path /assets/*
+		file {path}
+	}
+	header @built_assets Cache-Control "public, max-age=31536000, immutable"
 
 	# The page policy covers the frontend only: /api serves the evidence originals, which the
 	# backend answers with its own Content-Security-Policy (sandbox), and the app frames inline
@@ -27,9 +35,9 @@
 	}
 
 	handle_path /api/* {
-		# Match the backend's upload limit; permit long-running analysis requests.
+		# Leave room for multipart overhead above the backend's file limit.
 		request_body {
-			max_size 100MiB
+			max_size {$MAPLETRACE_PROXY_MAX_BODY:105MiB}
 		}
 		reverse_proxy backend:8000 {
 			transport http {
@@ -43,4 +51,10 @@
 		try_files {path} /index.html
 		file_server
 	}
+}
+
+# Container readiness before public DNS and TLS are configured.
+:8080 {
+	bind 127.0.0.1
+	respond /health "ok" 200
 }

@@ -6,7 +6,8 @@ services:
       dockerfile: backend/Dockerfile
     environment:
       MAPLETRACE_DATA: /data
-      MAPLETRACE_MAX_UPLOAD_MB: "100"
+      MAPLETRACE_MAX_UPLOAD_MB: ${MAPLETRACE_MAX_UPLOAD_MB:-100}
+      MAPLETRACE_API_TOKEN: ${MAPLETRACE_API_TOKEN:-}
       MAPLETRACE_CORS: ${MAPLETRACE_CORS:-}
       # Public deployment: strictly read-only. MAPLETRACE_READ_ONLY rejects uploads, added evidence and
       # investigator overrides, hides the API docs and makes chat replay-only; the allow flags below
@@ -40,13 +41,22 @@ services:
       start_period: 20s
       retries: 3
     restart: unless-stopped
+    mem_limit: 2500m
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
   frontend:
     build:
       context: ../frontend
       args:
         VITE_API_BASE_URL: /api
+        VITE_SITE_ORIGIN: https://${MAPLETRACE_DOMAIN:?Set MAPLETRACE_DOMAIN}
     environment:
       MAPLETRACE_DOMAIN: ${MAPLETRACE_DOMAIN:?Set MAPLETRACE_DOMAIN}
+      MAPLETRACE_PROXY_MAX_BODY: ${MAPLETRACE_PROXY_MAX_BODY:-105MiB}
     ports:
       - "80:80"
       - "443:443"
@@ -56,7 +66,19 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     restart: unless-stopped
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
 volumes:
   caddy-data:
   caddy-config:
