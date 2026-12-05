@@ -11,7 +11,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "examples"))
 
 from mapletrace_api import viewer  # noqa: E402
 
@@ -19,7 +18,7 @@ from mapletrace_api import viewer  # noqa: E402
 @pytest.fixture(scope="module")
 def api(tmp_path_factory):
     from fastapi.testclient import TestClient
-    from make_sample_case import build
+    from examples.make_sample_case import build
     tmp = tmp_path_factory.mktemp("viewer")
     z = build(tmp / "case.zip")
     mp = pytest.MonkeyPatch()
@@ -46,6 +45,7 @@ def _view(client, case_id, ev, **params):
 
 def _highlighted(view: dict) -> list[str]:
     body = view.get("table") or view.get("lines")
+    assert body is not None
     out = []
     for rng in view["target"]["ranges"]:
         for i in range(rng["start"], rng["end"] + 1):
@@ -93,6 +93,29 @@ def test_table_rows_match_ingestion_numbering(api):
     assert v["target"]["ranges"] == [{"start": 2, "end": 2}]
     row = v["table"]["items"][2]
     assert row["row"] == 4 and row["line"] == 4 and row["cells"][3] == "yeah. back door, they only have cameras out front"
+
+
+def test_large_text_view_preserves_line_positions_and_caps_the_window(tmp_path):
+    path = tmp_path / "lines.txt"
+    path.write_text("first\n\n" + "x" * (viewer.MAX_LINE_CHARS + 1) + "\nlast\n")
+    out = {"notes": [], "target": {"resolved": True}}
+    view = viewer._stream_text_view(out, path, [{"line": 3}], [{"line": 4}], None, 1)
+    assert view["target"]["ranges"] == [{"start": 2, "end": 2}]
+    assert view["target"]["sharedRanges"] == [{"start": 3, "end": 3}]
+    assert view["lines"] == {"unit": "line", "total": 4, "offset": 2, "limit": 1,
+                             "items": [{"n": 3, "text": "x" * viewer.MAX_LINE_CHARS, "truncated": True}]}
+
+
+def test_table_view_counts_empty_values_like_ingestion(tmp_path):
+    from mapletrace_ingest.classify import load_table
+
+    path = tmp_path / "empty-rows.csv"
+    path.write_text("name,value\nfirst,1\n\n,\nthird,3\n")
+    columns, records, _ = load_table(path, "csv")
+    view = viewer._table_view({"notes": [], "target": None}, path, viewer.Ranges(), viewer.Ranges(), 0, 10)
+    assert view["table"]["columns"] == columns
+    assert view["table"]["total"] == len(records) == 3
+    assert [row["line"] for row in view["table"]["items"]] == [2, 4, 5]
 
 
 def test_formats_documents_json_media_and_binary(api):
