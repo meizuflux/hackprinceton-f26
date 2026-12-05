@@ -23,6 +23,7 @@ import json
 import os
 import sys
 import threading
+import shutil
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -112,7 +113,14 @@ class ChatService:
         """The shared cache for answering: records with a key, replays without one."""
         path = chat_cache_path(sha, self.cache_dir)
         mode = "record" if self.live() else "replay"
+        fallback = chat_cache_path(sha)
         with self._lock:
+            if self.cache_dir is not None and not path.exists() and fallback.exists():
+                if mode == "record":
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(fallback, path)
+                else:
+                    path = fallback
             c = self._caches.get(path)
             if c is None or c.mode != mode:
                 c = self._caches[path] = ReplayCache(path, mode)
@@ -129,6 +137,8 @@ class ChatService:
         """Whether a suggested question replays completely from the cache. Checked by replaying it (no API call,
         replay-only cache); remembered until the cache file changes."""
         path = chat_cache_path(chat.archive_sha256, self.cache_dir)
+        if not path.exists() and self.cache_dir is not None:
+            path = chat_cache_path(chat.archive_sha256)
         if not path.exists():
             return False
         size = path.stat().st_size
