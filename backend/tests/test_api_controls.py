@@ -282,6 +282,38 @@ def test_read_only_serves_the_demo_and_recorded_answers_with_a_key(read_only_api
     assert client.get("/health").json()["policy"]["liveChat"] is False, "a key cannot re-open public billing"
 
 
+def test_committed_kestrel_snapshot_chat_replay_smoke(read_only_api, monkeypatch):
+    """Install the committed snapshot in an isolated read-only API and replay every suggested answer offline."""
+    appmod, client = read_only_api
+    for name in ("ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert client.post("/demo").json() == {"caseId": "kestrel-demo"}
+    audit = client.get("/cases/kestrel-demo/audit-chain")
+    assert audit.status_code == 200 and audit.json()["verified"] is True
+    trace = client.get("/cases/kestrel-demo/trace")
+    assert trace.status_code == 200
+    assert any(event["type"] == "run_finished" for event in trace.json()["events"])
+
+    status = client.get("/chat/status", params={"case_id": "kestrel-demo"})
+    assert status.status_code == 200
+    suggestions = status.json()["suggestions"]
+    assert len(suggestions) == 4 and all(item["recorded"] for item in suggestions)
+    archive_sha = appmod._read_json(appmod._latest_dirs("kestrel-demo")[1] / "analysis.json")["case"][
+        "source_archive_sha256"]
+    cache = appmod.chat_service.cache(archive_sha)
+    assert cache.mode == "replay"
+
+    for suggestion in suggestions:
+        response = client.post("/cases/kestrel-demo/chat", json={"message": suggestion["question"]})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["replayed"] is True
+        unknowns = result["message"]["unknowns"]
+        assert all(len(value.strip()) > 1 for value in unknowns)
+    assert cache.stats()["misses"] == 0
+
+
 def test_local_development_keeps_the_docs_and_mutations(api):
     _, client = api
     assert client.get("/docs").status_code == 200
