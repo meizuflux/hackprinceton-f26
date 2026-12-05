@@ -400,7 +400,7 @@ def test_api_llm_mode_demo_and_rejected_upload(tmp_path, monkeypatch):
     cache_dir.mkdir()
     (cache_dir / "abc.jsonl").write_text("")
     assert appmod._llm_config(meta)["cache_mode"] == "replay"
-    assert appmod._llm_config({**meta, "llm": True})["cache_mode"] == "record"
+    assert appmod._llm_config({**meta, "llm": True}, tmp_path / "case")["cache_mode"] == "record"
 
     # a rejected upload leaves no case folder
     r = client.post("/upload", files={"file": ("bad.zip", b"not a zip", "application/zip")})

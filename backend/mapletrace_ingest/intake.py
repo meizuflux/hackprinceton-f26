@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -71,53 +72,86 @@ def make_read_only(path: Path) -> None:
         pass
 
 
-def extract_zip(zip_path: Path, dest: Path, limits: Limits, warn) -> list[Member]:
+@dataclass
+class ExtractionBudget:
+    limits: Limits
+    total_bytes: int = 0
+    files: int = 0
+
+    def reserve(self, info: zipfile.ZipInfo) -> None:
+        if info.flag_bits & 1:
+            raise IntakeError(f"encrypted member: {info.filename}")
+        if (type(info.file_size) is not int or type(info.compress_size) is not int or
+                info.file_size < 0 or info.compress_size < 0 or
+                (info.file_size > 0 and info.compress_size == 0)):
+            raise IntakeError(f"invalid size metadata: {info.filename}")
+        if (info.file_size > self.limits.ratio_min_bytes and info.compress_size and
+                info.file_size / info.compress_size > self.limits.max_ratio):
+            raise IntakeError(f"suspected zip bomb: {info.filename}")
+        if self.files + 1 > self.limits.max_files:
+            raise IntakeError("archive exceeds the cumulative file limit")
+        if self.total_bytes + info.file_size > self.limits.max_total_bytes:
+            raise IntakeError("archive exceeds the cumulative total size limit")
+        self.files += 1
+        self.total_bytes += info.file_size
+
+
+def copy_zip_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo, out) -> int:
+    written = 0
+    try:
+        with zf.open(info) as src:
+            for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                written += len(chunk)
+                if written > info.file_size:
+                    raise IntakeError(f"member {info.filename} is larger than declared")
+                out.write(chunk)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error) as exc:
+        raise IntakeError(f"cannot read archive member {info.filename}: {exc}") from exc
+    if written != info.file_size:
+        raise IntakeError(f"member {info.filename} size differs from declaration")
+    return written
+
+
+def extract_zip(zip_path: Path, dest: Path, limits: Limits, warn,
+                budget: ExtractionBudget | None = None) -> list[Member]:
     """Extract every regular file member into dest. Unsafe members are skipped and reported via warn()."""
     if not zipfile.is_zipfile(zip_path):
         raise IntakeError(f"{zip_path.name} is not a valid zip archive")
+    budget = budget if budget is not None else ExtractionBudget(limits)
     members: list[Member] = []
-    total = 0
-    with zipfile.ZipFile(zip_path) as zf:
-        infos = [i for i in zf.infolist() if not i.is_dir()]
-        if len(infos) > limits.max_files:
-            raise IntakeError(f"archive has {len(infos)} files; limit is {limits.max_files}")
-        for info in infos:
-            rel = _safe_relpath(info.filename)
-            if rel is None:
-                warn("unsafe_path_skipped", {"member": info.filename})
-                continue
-            if _is_symlink(info):
-                warn("symlink_skipped", {"member": info.filename})
-                continue
-            if info.flag_bits & 0x1:
-                warn("encrypted_member_skipped", {"member": info.filename})
-                continue
-            if info.file_size > limits.ratio_min_bytes and info.compress_size and \
-                    info.file_size / info.compress_size > limits.max_ratio:
-                warn("suspected_zip_bomb_skipped", {"member": info.filename, "size": info.file_size})
-                continue
-            total += info.file_size
-            if total > limits.max_total_bytes:
-                raise IntakeError("archive exceeds the total size limit")
-            target = dest / Path(*rel.parts)
-            # never let two members collide silently
-            if target.exists():
-                target = target.with_name(f"{target.stem}__dup{len(members)}{target.suffix}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            written = 0
-            with zf.open(info) as src, open(target, "wb") as out:
-                for chunk in iter(lambda: src.read(1024 * 1024), b""):
-                    written += len(chunk)
-                    if written > info.file_size + 1024:  # header lied about size
-                        raise IntakeError(f"member {info.filename} is larger than declared")
-                    out.write(chunk)
-            sha, md5 = hash_file(target)
-            make_read_only(target)
-            try:
-                mtime = datetime(*info.date_time).isoformat()
-            except ValueError:
-                mtime = None
-            members.append(Member(rel.as_posix(), target, written, sha, md5, mtime))
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            infos = [i for i in zf.infolist() if not i.is_dir()]
+            # Preflight the complete directory before opening any member.
+            for info in infos:
+                budget.reserve(info)
+            for info in infos:
+                rel = _safe_relpath(info.filename)
+                if rel is None:
+                    warn("unsafe_path_skipped", {"member": info.filename})
+                    continue
+                if _is_symlink(info):
+                    warn("symlink_skipped", {"member": info.filename})
+                    continue
+                target = dest / Path(*rel.parts)
+                if target.exists():
+                    target = target.with_name(f"{target.stem}__dup{len(members)}{target.suffix}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with open(target, "wb") as out:
+                        written = copy_zip_member(zf, info, out)
+                except Exception:
+                    target.unlink(missing_ok=True)
+                    raise
+                sha, md5 = hash_file(target)
+                make_read_only(target)
+                try:
+                    mtime = datetime(*info.date_time).isoformat()
+                except ValueError:
+                    mtime = None
+                members.append(Member(rel.as_posix(), target, written, sha, md5, mtime))
+    except zipfile.BadZipFile as exc:
+        raise IntakeError(f"invalid zip archive: {exc}") from exc
     return members
 
 

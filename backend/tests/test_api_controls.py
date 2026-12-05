@@ -131,7 +131,7 @@ def test_public_replay_only_gate_rejects_every_new_upload(api):
         _assert_envelope(r, 403, "uploads_disabled")
     assert "MAPLETRACE_ALLOW_UPLOADS" in r.json()["error"]["message"]
     _assert_envelope(client.post("/upload", data={"analysis_mode": "turbo"},
-                                 files={"file": ("a.zip", b"PK", "application/zip")}), 400, "bad_analysis_mode")
+                                 files={"file": ("a.zip", b"PK", "application/zip")}), 403, "uploads_disabled")
     assert not list(appmod._cases().iterdir()), "a refused upload leaves no case directory"
 
 
