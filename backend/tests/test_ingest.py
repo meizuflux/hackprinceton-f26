@@ -83,6 +83,21 @@ def test_table_classification():
     assert classify_table(p, ["Sample", "D8S1179", "D21S11", "TH01", "FGA"], [{}]).evidence_type == "dna"
 
 
+def test_generic_table_summaries_exclude_protected_values():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from mapletrace_ingest.extractors.tabular import extract_table
+
+    ctx = Mock()
+    ctx.file_owner_hint.return_value = None
+    rows = [{"nationality": "example-value", "reader": "east entry", "result": "granted"}]
+    outcome = extract_table(ctx, 1, "records", {"rows": rows, "data_format": "csv"},
+                            SimpleNamespace(column_map={}))
+    assert outcome.status == "parsed"
+    assert ctx.add_record.call_args.kwargs["content"] == "reader=east entry; result=granted"
+    assert ctx.add_record.call_args.kwargs["attributes"]["nationality"] == "example-value"
+
+
 def test_text_classification():
     p = Path("doc.txt")
     interview = "Det. Ruiz: Where were you?\nJohn Doe: Home.\nDet. Ruiz: All night?\nJohn Doe: Yes.\n"
