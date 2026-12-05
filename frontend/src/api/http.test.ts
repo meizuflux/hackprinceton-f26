@@ -9,7 +9,7 @@ const json = (body: unknown, status = 200) =>
   });
 
 describe("adapter selection", () => {
-  it("defaults development to the proxied backend and other modes to the mock", () => {
+  it("defaults app builds to the proxied backend and tests to the mock", () => {
     expect(resolveApiBase(undefined, "development")).toBe("/api");
     expect(resolveApiBase(undefined, "production")).toBe("/api");
     expect(resolveApiBase(undefined, "test")).toBeUndefined();

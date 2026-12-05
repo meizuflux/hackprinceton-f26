@@ -452,7 +452,6 @@
   padding: 2px;
   border-radius: 999px;
   box-shadow: none;
-  outline: none;
   font-size: 13.5px;
 }
 .thread-label.is-aggregate > span {
