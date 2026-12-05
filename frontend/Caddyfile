@@ -53,8 +53,3 @@
 	}
 }
 
-# Container readiness before public DNS and TLS are configured.
-:8080 {
-	bind 127.0.0.1
-	respond /health "ok" 200
-}
