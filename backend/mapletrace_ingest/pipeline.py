@@ -30,7 +30,7 @@ from .extractors import documents as doc_x
 from .extractors import email_geo as eg_x
 from .extractors import media as media_x
 from .extractors import tabular as tab_x
-from .intake import IntakeError, Limits, extract_zip, hash_file, make_read_only, sniff_format
+from .intake import ExtractionBudget, IntakeError, Limits, extract_zip, hash_file, make_read_only, sniff_format
 from .timeparse import TimeValue
 
 MANIFEST_NAMES = {"case_manifest.json", "manifest.json", "evidence_manifest.json"}
@@ -85,6 +85,7 @@ class Ingestor:
     def __init__(self, out_dir: Path, options: IngestOptions):
         self.out = Path(out_dir)
         self.opts = options
+        self.extraction_budget = ExtractionBudget(options.limits)
         try:
             self.tz = ZoneInfo(options.timezone)
         except ZoneInfoNotFoundError as exc:
@@ -134,7 +135,7 @@ class Ingestor:
             self.trace.phase("ingest", "Hashing evidence")
         self.audit.write("intake", "archive_received", {k: info[k] for k in ("source_archive", "source_archive_sha256", "source_archive_bytes")})
 
-        members = extract_zip(zip_path, self.out / "evidence", self.opts.limits, lambda a, d: self.audit.write("intake", a, d))
+        members = extract_zip(zip_path, self.out / "evidence", self.opts.limits, lambda a, d: self.audit.write("intake", a, d), self.extraction_budget)
         for m in members:
             self._register_file(None, "zip_member", m.original_path, m.stored_path, m.size, m.sha256, m.md5, m.container_mtime, depth=0)
         self.audit.write("intake", "archive_extracted", {"files": len(members)})
@@ -519,7 +520,7 @@ class Ingestor:
         if depth > self.opts.limits.max_archive_depth:
             return Outcome("unsupported", "zip", ["nested archive deeper than the limit; not expanded"])
         dest = self.out / "evidence" / "_derived" / str(fid)
-        members = extract_zip(path, dest, self.opts.limits, lambda a, d: self.audit.write("intake", a, d, fid))
+        members = extract_zip(path, dest, self.opts.limits, lambda a, d: self.audit.write("intake", a, d, fid), self.extraction_budget)
         parent = self._file_cache[fid]["original_path"]
         for m in members:
             self._register_file(fid, "nested_archive", f"{parent}::{m.original_path}", m.stored_path, m.size,

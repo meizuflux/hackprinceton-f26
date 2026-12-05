@@ -35,6 +35,8 @@ def _run(llm: bool, vision_record: bool = False, label_record: bool = False) -> 
     meta = {"caseId": api.DEMO_CASE_ID, "title": "Kestrel", "created": api._now(), "timezone": None, "llm": llm,
             "uploads": [{"filename": api.DEMO_ARCHIVE.name, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
                          "time": api._now(), "stored": "upload_1.zip"}], "versions": [], "latest": None}
+    if llm:
+        meta["record_committed"] = True  # explicit offline recording command, never accepted from HTTP
     if vision_record:
         meta["vision_record"] = True  # replay the analysis cache, record only image descriptions
     if label_record:

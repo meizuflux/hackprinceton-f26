@@ -52,6 +52,8 @@ from typing import Optional
 from fastapi import BackgroundTasks, FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
+from mapletrace_ingest.intake import ExtractionBudget, Limits, copy_zip_member
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -152,6 +154,8 @@ def _client_key(request: Request) -> str:
 
 def _guard(request: Request, limiter: _RateLimiter, *, require_token: bool = True) -> None:
     """Reject unauthenticated or over-limit writes before any billed or storage-heavy work starts."""
+    if getattr(request.state, "policy_checked", False):
+        return
     if require_token and API_TOKEN:
         supplied = request.headers.get("authorization", "")
         if not hmac.compare_digest(supplied, f"Bearer {API_TOKEN}"):
@@ -176,7 +180,43 @@ app.add_middleware(CORSMiddleware, allow_methods=["*"], allow_headers=["*"],
                    allow_origins=os.environ.get("MAPLETRACE_CORS", "http://localhost:5173,http://127.0.0.1:5173").split(","))
 
 
+class PolicyRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def guarded(request: Request):
+            if request.method == "POST":
+                path = self.path
+                if path == "/demo":
+                    _guard(request, DEMO_LIMITER, require_token=False)
+                elif path in ("/upload", "/cases/{case_id}/evidence", "/cases/{case_id}/overrides",
+                              "/cases/{case_id}/chat"):
+                    _guard(request, CHAT_LIMITER if path.endswith("/chat") else UPLOAD_LIMITER)
+                    if not path.endswith("/chat"):
+                        _read_only_guard()
+                        if path == "/upload" or path.endswith("/evidence"):
+                            if not ALLOW_UPLOADS:
+                                raise ApiError(403, "uploads_disabled",
+                                               "this deployment does not accept new uploads; open the demo case instead or set MAPLETRACE_ALLOW_UPLOADS=1")
+                        if "case_id" in request.path_params:
+                            meta = _read_json(_case_dir(request.path_params["case_id"]) / "case.json")
+                            _analysis_policy(meta)
+                request.state.policy_checked = True
+            return await handler(request)
+        return guarded
+
+
+app.router.route_class = PolicyRoute
 chat_service = ChatService()
+_case_chat_services: dict[str, ChatService] = {}
+
+
+def _case_chat_service(case_id: str) -> ChatService:
+    if chat_service.cache_dir is not None:  # injected services and offline recording callers
+        return chat_service
+    with _lock:
+        return _case_chat_services.setdefault(case_id, ChatService(cache_dir=_case_dir(case_id) / "llm_cache"))
+
 
 
 class ApiError(Exception):
@@ -308,13 +348,16 @@ def _combined_zip(case_dir: Path, uploads: list[dict], version: int) -> Path:
     if len(uploads) == 1:
         return case_dir / "uploads" / uploads[0]["stored"]
     out = case_dir / "uploads" / f"combined_v{version}.zip"
+    budget = ExtractionBudget(Limits())
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for u in uploads:
             prefix = Path(u["stored"]).stem
             with zipfile.ZipFile(case_dir / "uploads" / u["stored"]) as src:
                 for info in src.infolist():
                     if not info.is_dir():
-                        z.writestr(f"{prefix}/{info.filename}", src.read(info))
+                        budget.reserve(info)
+                        with z.open(f"{prefix}/{info.filename}", "w", force_zip64=True) as target:
+                            copy_zip_member(src, info, target)
     return out
 
 
@@ -322,11 +365,18 @@ def _models_cfg() -> dict:
     return {"model": LLM_MODEL, "verifier_model": LLM_MODEL, "vision_model": VISION.label}
 
 
+def _analysis_policy(meta: dict) -> None:
+    if (READ_ONLY or not ALLOW_LIVE) and (meta.get("analysis_mode") == "live" or meta.get("llm") or
+                           meta.get("vision_record") or meta.get("label_record")):
+        raise ApiError(403, "live_disabled", "billed analysis is disabled; ask the operator to set MAPLETRACE_ALLOW_LIVE=1")
+
+
 def _llm_config(meta: dict, case_dir: Optional[Path] = None) -> Optional[dict]:
     """LLM settings for a case. An upload whose archive has recorded responses (`backend/llm_cache/`) replays them for
     free, without calling the API; an explicit LLM request records responses it does not have yet (billed).
     `analysis_mode: live` makes real calls and neither reads nor writes the committed cache: its responses go to a
     case-local cache (`<case>/llm_cache/`), which only a re-analysis of that same case replays."""
+    _analysis_policy(meta)
     if meta.get("analysis_mode") == "live" and case_dir is not None:
         return {**_models_cfg(), "cache_mode": "record", "cache_dir": str(case_dir / "llm_cache")}
     sha = meta["uploads"][0]["sha256"] if len(meta.get("uploads", [])) == 1 else None
@@ -341,7 +391,21 @@ def _llm_config(meta: dict, case_dir: Optional[Path] = None) -> Optional[dict]:
         mode = "replay"
     else:
         return None
-    return {**_models_cfg(), "cache_mode": mode}
+    config = {**_models_cfg(), "cache_mode": mode}
+    if mode == "record" and not meta.get("record_committed"):
+        if case_dir is None:
+            raise ValueError("recording analysis requires a case directory")
+        root = case_dir / "llm_cache"
+        # Seed only the matching committed recording, preserving its exact bytes and request keys.
+        with _lock:
+            if cached:
+                root.mkdir(parents=True, exist_ok=True)
+                for source in cache_path(sha).parent.glob(f"*{sha}.jsonl"):
+                    target = root / source.name
+                    if not target.exists():
+                        shutil.copyfile(source, target)
+        config["cache_dir"] = str(root)
+    return config
 
 
 def _run_version(job_id: str, case_id: str, version: int, previous: Optional[str], reingest: bool = True,
@@ -451,7 +515,7 @@ async def upload(request: Request, background: BackgroundTasks, file: UploadFile
     if not ALLOW_UPLOADS:
         raise ApiError(403, "uploads_disabled", "this deployment does not accept new uploads; open the demo case "
                                                 "instead, or ask the operator to set MAPLETRACE_ALLOW_UPLOADS=1")
-    if analysis_mode == "live" and not ALLOW_LIVE:
+    if (analysis_mode == "live" or llm) and not ALLOW_LIVE:
         raise ApiError(403, "live_disabled", "live (billed) analysis is disabled on this server; use "
                                              "analysis_mode=replay, or ask the operator to set MAPLETRACE_ALLOW_LIVE=1")
     if analysis_mode == "live" and not INVESTIGATOR.live():
@@ -557,6 +621,7 @@ def install_demo(background: BackgroundTasks) -> dict:
                 shutil.rmtree(tmp, ignore_errors=True)
                 shutil.rmtree(old, ignore_errors=True)
             chat_service.forget(DEMO_CASE_ID)
+            _case_chat_services.pop(DEMO_CASE_ID, None)
     if reapply:
         meta = _read_json(case_dir / "case.json")
         job_id = uuid.uuid4().hex
@@ -835,7 +900,8 @@ def chat_status(case_id: str):
         ingest_dir, analysis_dir = _latest_dirs(case_id)
     except ApiError as exc:
         return {"available": False, "case_id": case_id, "reason": exc.message}
-    return chat_service.status(case_id, chat_service.case_chat(case_id, ingest_dir, analysis_dir))
+    service = _case_chat_service(case_id)
+    return service.status(case_id, service.case_chat(case_id, ingest_dir, analysis_dir))
 
 
 @app.post("/cases/{case_id}/chat")
@@ -843,7 +909,8 @@ def chat(case_id: str, body: ChatIn, request: Request):
     _guard(request, CHAT_LIMITER)  # an uncached answer can call a billed model; bound anonymous use
     ingest_dir, analysis_dir = _latest_dirs(case_id)
     try:
-        return chat_service.ask(case_id, chat_service.case_chat(case_id, ingest_dir, analysis_dir), body.message,
+        service = _case_chat_service(case_id)
+        return service.ask(case_id, service.case_chat(case_id, ingest_dir, analysis_dir), body.message,
                                 body.thread_id)
     except ChatError as exc:
         raise ApiError(exc.status, exc.code, exc.message) from None
@@ -870,7 +937,7 @@ def add_override(case_id: str, body: OverrideIn, request: Request, background: B
     if body.action not in history.ACTIONS:
         raise ApiError(400, "bad_action", f"action must be one of {sorted(history.ACTIONS)}")
     meta = _read_json(case_dir / "case.json")
-    if not ALLOW_LIVE and meta.get("analysis_mode") == "live":
+    if not ALLOW_LIVE and (meta.get("analysis_mode") == "live" or meta.get("llm")):
         # Re-analysis of a live case records fresh model responses: billed work the public policy forbids.
         raise ApiError(403, "live_disabled", "this deployment does not re-analyse live cases; overrides are disabled "
                                              "for them")
@@ -912,7 +979,7 @@ async def add_evidence(case_id: str, request: Request, background: BackgroundTas
                                                 "instead")
     case_dir = _case_dir(case_id)
     meta = _read_json(case_dir / "case.json")
-    if not ALLOW_LIVE and meta.get("analysis_mode") == "live":
+    if not ALLOW_LIVE and (meta.get("analysis_mode") == "live" or meta.get("llm")):
         # Adding evidence re-analyses the case, which for a live case records new model responses.
         raise ApiError(403, "live_disabled", "this deployment does not re-analyse live cases; added evidence is "
                                              "disabled for them")
