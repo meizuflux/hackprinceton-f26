@@ -302,7 +302,7 @@ def test_committed_kestrel_snapshot_chat_replay_smoke(read_only_api, monkeypatch
     assert len(suggestions) == 4 and all(item["recorded"] for item in suggestions)
     archive_sha = appmod._read_json(appmod._latest_dirs("kestrel-demo")[1] / "analysis.json")["case"][
         "source_archive_sha256"]
-    cache = appmod.chat_service.cache(archive_sha)
+    cache = appmod._case_chat_service("kestrel-demo").cache(archive_sha)
     assert cache.mode == "replay"
 
     for index, suggestion in enumerate(suggestions):
