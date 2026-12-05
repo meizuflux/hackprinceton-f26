@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help frontend-install frontend-dev frontend-build frontend-build-mock frontend-test frontend-preview frontend-format frontend-format-check \
 	hooks-setup hooks-test \
-	data-install data-generate data-verify data-truth backend-install backend-test backend-ingest-kestrel \
+	data-install data-generate data-verify data-truth backend-install backend-test backend-typecheck backend-ingest-kestrel \
 	backend-analyze-kestrel backend-serve backend-seed-kestrel backend-llm-record backend-vision-record backend-label-record backend-demo-snapshot backend-chat-record dev \
 	docker-up docker-down docker-logs vultr-deploy vultr-test
 
@@ -31,6 +31,7 @@ help:
 	@echo "make data-truth        Write the answer key to .truth/kestrel/ (git-ignored; scoring only)"
 	@echo "make backend-install   Sync backend/.venv from backend/uv.lock with uv (Python 3.12, dev group included)"
 	@echo "make backend-test      Run backend tests, including a full Kestrel ingestion"
+	@echo "make backend-typecheck  Check backend and test types with ty"
 	@echo "make backend-ingest-kestrel  Ingest the Kestrel upload ZIP into backend/runs/kestrel/"
 	@echo "make backend-analyze-kestrel Run the reasoning pipeline on backend/runs/kestrel/"
 	@echo "make backend-serve     Start the API at http://127.0.0.1:8000"
@@ -95,6 +96,9 @@ backend-install:
 
 backend-test:
 	cd backend && $(BACKEND_PY) -m pytest -q tests
+
+backend-typecheck:
+	cd backend && $(UV) run --locked ty check --python .venv mapletrace_api mapletrace_ingest mapletrace_reason tests
 
 backend-ingest-kestrel:
 	cd backend && $(BACKEND_PY) -m mapletrace_ingest ingest ../cases/kestrel/kestrel_case_upload.zip --out runs/kestrel --overwrite
