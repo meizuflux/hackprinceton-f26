@@ -10,7 +10,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "examples"))
 
 from mapletrace_ingest.pipeline import ingest_zip  # noqa: E402
 from mapletrace_reason import history  # noqa: E402
@@ -22,7 +21,7 @@ CASEDATA_KEYS = {"id", "title", "subtitle", "timeRange", "nodes", "edges", "gaps
 
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
-    from make_sample_case import build
+    from examples.make_sample_case import build
     tmp = tmp_path_factory.mktemp("reason")
     z = build(tmp / "case.zip")
     ingest_zip(z, tmp / "run")
@@ -170,6 +169,20 @@ def test_overrides_and_versions(sample):
     assert x["data"]["overrides"][0]["note"] == "reader was being repaired"
     assert a2["overrides"][0]["matched"] is True
     assert s2["version"] == summary["version"] + 1
+
+
+def test_override_history_recovers_after_a_truncated_write(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "overrides.jsonl"
+    first = history.append_override(path, "first", "confirm")
+    with path.open("ab") as file:
+        file.write(b'{"target_key":"invalid", "action":[]}\n{"target_key":"truncated')
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        additions = list(pool.map(lambda i: history.append_override(path, f"item-{i}", "dismiss"), range(12)))
+
+    assert {entry["id"] for entry in history.load_overrides(path)} == {entry["id"] for entry in [first, *additions]}
 
 
 def test_new_evidence_updates_gaps(sample, tmp_path):
@@ -399,8 +412,10 @@ def test_api_llm_mode_demo_and_rejected_upload(tmp_path, monkeypatch):
     assert appmod._llm_config(meta) is None
     cache_dir.mkdir()
     (cache_dir / "abc.jsonl").write_text("")
-    assert appmod._llm_config(meta)["cache_mode"] == "replay"
-    assert appmod._llm_config({**meta, "llm": True}, tmp_path / "case")["cache_mode"] == "record"
+    replay = appmod._llm_config(meta)
+    record = appmod._llm_config({**meta, "llm": True}, tmp_path / "case")
+    assert replay is not None and replay["cache_mode"] == "replay"
+    assert record is not None and record["cache_mode"] == "record"
 
     # a rejected upload leaves no case folder
     r = client.post("/upload", files={"file": ("bad.zip", b"not a zip", "application/zip")})

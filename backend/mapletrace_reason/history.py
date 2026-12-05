@@ -11,9 +11,13 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import BinaryIO, Generator, Literal
 
 from .model import plural
 
@@ -25,24 +29,58 @@ def now() -> str:
 
 
 # --------------------------------------------------------------------------- overrides
-def load_overrides(path: Path | None) -> list[dict]:
-    if not path or not Path(path).exists():
+@contextmanager
+def _locked_overrides(path: Path, mode: Literal["rb", "a+b"]) -> Generator[BinaryIO, None, None]:
+    with path.open(mode) as fh:
+        if sys.platform == "win32":
+            import msvcrt
+
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_SH if mode == "rb" else fcntl.LOCK_EX)
+        # Closing the handle releases the operating-system lock, including on failure.
+        yield fh
+
+
+def load_overrides(path: str | Path | None) -> list[dict]:
+    if path is None:
         return []
     out = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            out.append(json.loads(line))
+    try:
+        with _locked_overrides(Path(path), "rb") as fh:
+            for line in fh:
+                try:
+                    entry = json.loads(line)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                action = entry.get("action")
+                if isinstance(entry.get("target_key"), str) and isinstance(action, str) and action in ACTIONS:
+                    out.append(entry)
+    except FileNotFoundError:
+        return []
     return out
 
 
-def append_override(path: Path, target_key: str, action: str, value=None, note: str = "", investigator: str = "investigator") -> dict:
+def append_override(path: str | Path, target_key: str, action: str, value=None, note: str = "", investigator: str = "investigator") -> dict:
     if action not in ACTIONS:
         raise ValueError(f"action must be one of {sorted(ACTIONS)}")
     entry = {"id": str(uuid.uuid4()), "time": now(), "investigator": investigator, "target_key": target_key,
              "action": action, "value": value, "note": note}
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry) + "\n")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _locked_overrides(path, "a+b") as fh:
+        if fh.seek(0, os.SEEK_END):
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b"\n":
+                fh.write(b"\n")
+        fh.write((json.dumps(entry) + "\n").encode("utf-8"))
+        fh.flush()
+        os.fsync(fh.fileno())
     return entry
 
 
@@ -118,7 +156,7 @@ def latest_version_index(versions: list[dict] | None) -> int | None:
     return max(range(len(entries)), key=lambda i: (version_number(entries[i].get("version")), i))
 
 
-def load_previous(path: Path | None) -> dict | None:
+def load_previous(path: str | Path | None) -> dict | None:
     if not path:
         return None
     p = Path(path)
