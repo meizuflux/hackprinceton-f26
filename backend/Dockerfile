@@ -6,7 +6,7 @@
 #   /app/cases/kestrel/kestrel_case_upload.zip
 FROM ghcr.io/astral-sh/uv:0.13.8 AS uv
 
-FROM python:3.12-slim
+FROM python:3.12.16-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -45,6 +45,6 @@ USER mapletrace
 EXPOSE 8000
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status == 200 else 1)"]
+    CMD ["python", "-c", "import json, sys, urllib.request; sys.exit(0 if json.load(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)).get('ok') is True else 1)"]
 
 CMD ["uvicorn", "mapletrace_api.app:app", "--host", "0.0.0.0", "--port", "8000"]
