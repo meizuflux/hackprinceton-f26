@@ -56,7 +56,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 from mapletrace_api.storage import atomic_destination, seed_cache
-from mapletrace_ingest.intake import ExtractionBudget, Limits, copy_zip_member
+from mapletrace_ingest.intake import ExtractionBudget, Limits, archive_member_path, copy_zip_member
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -397,6 +397,9 @@ def _combined_zip(case_dir: Path, uploads: list[dict], version: int) -> Path:
                     for info in src.infolist():
                         if not info.is_dir():
                             budget.reserve(info)
+                            relpath, _ = archive_member_path(info)
+                            if relpath is None:
+                                continue
                             with z.open(f"{prefix}/{info.filename}", "w", force_zip64=True) as target:
                                 copy_zip_member(src, info, target)
     return out
@@ -571,7 +574,7 @@ def health():
     # models: the resolved provider:model per role (never keys), and whether each could call its provider live.
     # policy: effective abuse controls, so operators and clients can see why writes or live work are refused.
     readiness = _readiness()
-    return {"ok": all(readiness.values()), "readiness": readiness, "time": _now(),
+    body = {"ok": all(readiness.values()), "readiness": readiness, "time": _now(),
             "llmLive": INVESTIGATOR.live() and ALLOW_LIVE and not READ_ONLY, "models": models.summary(),
             "policy": {"readOnly": READ_ONLY, "uploads": ALLOW_UPLOADS and not READ_ONLY,
                        "liveUploads": ALLOW_LIVE and not READ_ONLY,
@@ -579,6 +582,7 @@ def health():
                        "tokenRequired": bool(API_TOKEN),
                        "chatRateLimitPerMinute": CHAT_LIMITER.per_minute,
                        "uploadRateLimitPerMinute": UPLOAD_LIMITER.per_minute}}
+    return JSONResponse(status_code=200 if body["ok"] else 503, content=body)
 
 
 @app.post("/upload")

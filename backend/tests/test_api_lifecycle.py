@@ -114,13 +114,17 @@ def test_readiness_checks_data_and_snapshot(api, tmp_path, monkeypatch):
     appmod.READ_ONLY = True
     monkeypatch.setattr(appmod.INVESTIGATOR.__class__, "live", lambda self: True)
     appmod.DEMO_SNAPSHOT = tmp_path / "missing.tar.gz"
-    body = client.get("/health").json()
+    missing = client.get("/health")
+    assert missing.status_code == 503
+    body = missing.json()
     assert body["ok"] is False and body["readiness"]["demoSnapshot"] is False
     assert body["llmLive"] is False
     blocked = tmp_path / "not-a-directory"
     blocked.write_text("blocked")
     appmod.DATA = blocked
-    assert client.get("/health").json()["readiness"]["dataAccessible"] is False
+    inaccessible = client.get("/health")
+    assert inaccessible.status_code == 503
+    assert inaccessible.json()["readiness"]["dataAccessible"] is False
 
 
 def test_lifespan_rejects_invalid_model_configuration(api, monkeypatch):

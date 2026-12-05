@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from test_api_controls import api, _assert_envelope
-from mapletrace_ingest.intake import ExtractionBudget, IntakeError, Limits, copy_zip_member, extract_zip
+from mapletrace_ingest.intake import ExtractionBudget, IntakeError, Limits, archive_member_path, copy_zip_member, extract_zip
 
 
 @pytest.mark.parametrize("policy,route,status,code", [
@@ -127,6 +127,15 @@ def test_combining_streams_members(api, tmp_path, monkeypatch):
         result = appmod._combined_zip(tmp_path, [{"stored": "first.zip"}, {"stored": "second.zip"}], 2)
     with zipfile.ZipFile(result) as archive:
         assert archive.read("first/tiny.txt") == archive.read("second/tiny.txt") == b"hello"
+
+
+def test_archive_member_validation_preserves_regular_paths_and_skips_link_metadata():
+    import stat
+
+    info = zipfile.ZipInfo("folder/notes.txt")
+    assert str(archive_member_path(info)[0]) == "folder/notes.txt"
+    info.external_attr = stat.S_IFLNK << 16
+    assert archive_member_path(info) == (None, "symlink_skipped")
 
 
 def test_chat_recording_is_local_with_exact_committed_fallback(tmp_path, monkeypatch):
