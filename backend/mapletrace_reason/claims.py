@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, time, timedelta
+from typing import cast
 
 from .analytics import Context, case_tz
 from .model import Item, stable_key
@@ -53,7 +54,7 @@ def _night_window(day: datetime, tz):
 def extract_claims(ctx: Context, episodes: list[Item]) -> list[Item]:
     case = ctx.case
     tz = case_tz(case)
-    ep_days = [parse_ts(e.data["start"]).astimezone(tz) for e in episodes]
+    ep_days = [cast(datetime, parse_ts(e.data["start"])).astimezone(tz) for e in episodes]
     items = []
     turns = sorted((r for r in case.records.values() if r.type in ("statement_claim", "interview_turn") and _speaker_turn_ok(r)),
                    key=lambda r: (r.file_id, r.locator.get("char_start", 0)))
@@ -124,7 +125,7 @@ def extract_claims(ctx: Context, episodes: list[Item]) -> list[Item]:
                 f"{case.name(spk)}: {label}", text, certainty="observed", score=0.5, citations=[case.cite(r.id)],
                 data={"speaker": spk, "subject": spk, "claim_type": ctype, "polarity": polarity, "place": place,
                       "counterpart": counterpart, "window": [iso(w[0]), iso(w[1])] if w and w[0] else None,
-                      "record_id": r.id, "assumptions": assumptions + ([f"contact window is the {(w[1] - w[0]).days} days "
+                      "record_id": r.id, "assumptions": assumptions + ([f"contact window is the {(cast(datetime, w[1]) - w[0]).days} days "
                                                                         f"before the interview"] if ctype == "contact" and w and w[0] else []),
                       "extraction": "rules", "quote": text}))
     return items

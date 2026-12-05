@@ -9,7 +9,8 @@ independent origin. It names the evidence that would tell the explanations apart
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import cast
 
 from .analytics import _BIOMETRIC, _HOME, Context, _is_device_place, _is_presence, _same_place, case_tz
 from .model import Item, stable_key
@@ -37,10 +38,10 @@ def explanations(ctx: Context, episodes: list[Item], findings: list[Item], contr
     drift_files = {fid for fid, f in case.files.items() if "drift" in str(f["manifest"].get("time_basis", "")).lower()}
     items, verdicts = [], []
     for ep in episodes[:max_episodes]:
-        ws, we = parse_ts(ep.data["start"]), parse_ts(ep.data["end"])
+        ws, we = cast(datetime, parse_ts(ep.data["start"])), cast(datetime, parse_ts(ep.data["end"]))
         place = (ep.data.get("places") or ["the scene"])[0]
         when = f"{ws.astimezone(tz):%a %d %b %H:%M}–{we.astimezone(tz):%H:%M}"
-        window_recs = [r for r in case.timed if ws <= r.ts <= we and r.reliability == "recorded"]
+        window_recs = [r for r in case.timed if ws <= cast(datetime, r.ts) <= we and r.reliability == "recorded"]
         direct = defaultdict(list)  # person -> [(rec, certainty, basis)]
         for r in window_recs:
             for p, cert, basis in ctx.persons_for(r):
@@ -58,8 +59,8 @@ def explanations(ctx: Context, episodes: list[Item], findings: list[Item], contr
             return {"kind": kind, "subject": subject, "statement": statement, "support": [], "against": [], "assumptions": []}
 
         # the key moment and the place(s) where the unusual activity happened (workstations excluded)
-        key_t = parse_ts(ep.data.get("key_time")) or ws
-        core = [r for r in window_recs if abs((r.ts - key_t).total_seconds()) <= 600]
+        key_t = cast(datetime, parse_ts(ep.data.get("key_time"))) or ws
+        core = [r for r in window_recs if abs((cast(datetime, r.ts) - key_t).total_seconds()) <= 600]
         targets = {r.place for r in core if r.place and not _is_device_place(r) and r.id in set(ep.data["record_ids"])}
         targets = targets or set(ep.data.get("places", [])[:1])
         place = next((pl for pl in ep.data.get("places", []) if pl in targets), place)
@@ -104,7 +105,7 @@ def explanations(ctx: Context, episodes: list[Item], findings: list[Item], contr
                 for r in homes[:1]:
                     h2["support"].append((r.id, f"location history: {case.name(p)}'s phone at home", 1.5))
                 for f in concurrent:
-                    if f.data.get("person") == p and ws <= parse_ts(f.data["time"]) <= we:
+                    if f.data.get("person") == p and ws <= cast(datetime, parse_ts(f.data["time"])) <= we:
                         h2["support"].append((f.data["record_ids"][0], "the same identity is recorded in two places at once", 1.0))
                 for r, cert, basis in here:
                     if bio(r):
@@ -120,7 +121,7 @@ def explanations(ctx: Context, episodes: list[Item], findings: list[Item], contr
                 pair = f.data.get("pair") or f.data.get("subjects") or []
                 if q in pair and any(p in pair for p in leads):
                     h["support"].append((f.data.get("record_ids", [None])[0], f.title, 1.0))
-            near = [r for r in case.timed if ws - timedelta(hours=6) <= r.ts <= we + timedelta(hours=6)
+            near = [r for r in case.timed if ws - timedelta(hours=6) <= cast(datetime, r.ts) <= we + timedelta(hours=6)
                     and r.type in ("message", "call") and q in {e for e, _ in r.entities}]
             if near:
                 h["support"].append((near[0].id, f"{len(near)} messages/calls within 6 h of the key event", 1.0))

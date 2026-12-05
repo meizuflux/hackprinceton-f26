@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help frontend-install frontend-dev frontend-build frontend-test frontend-preview frontend-format \
 	hooks-setup hooks-test \
-	data-install data-generate data-verify data-truth backend-install backend-test backend-ingest-kestrel \
+	data-install data-generate data-verify data-truth backend-install backend-test backend-typecheck backend-ingest-kestrel \
 	backend-analyze-kestrel backend-serve backend-seed-kestrel backend-llm-record backend-vision-record backend-label-record backend-demo-snapshot backend-chat-record dev \
 	docker-up docker-down docker-logs vultr-deploy vultr-test
 
@@ -86,6 +86,9 @@ backend-install:
 
 backend-test:
 	cd backend && $(BACKEND_PY) -m pytest -q tests
+
+backend-typecheck:
+	cd backend && $(UV) run --locked ty check --python .venv mapletrace_api mapletrace_ingest mapletrace_reason tests
 
 backend-ingest-kestrel:
 	cd backend && $(BACKEND_PY) -m mapletrace_ingest ingest ../cases/kestrel/kestrel_case_upload.zip --out runs/kestrel --overwrite
