@@ -13,7 +13,7 @@ upload.zip ──► mapletrace_ingest ──► case.db ──► mapletrace_re
 - **`mapletrace_reason`:** the logical reasoning pipeline. It uses traditional ML and rules, plus an optional LangChain deep-agent investigator.
 - **`mapletrace_api`:** the HTTP service the frontend calls.
 
-**The backend is authoritative.** `case.db`, `board.json` and `analysis.json` are the source of truth for case data. The frontend's `CaseData` types are a view of that data, not a contract the backend must match. When the two disagree, the frontend adapter changes. See "Backend" in [`AGENTS.md`](../AGENTS.md).
+The backend owns case data in `case.db`, `board.json`, and `analysis.json`. The frontend adapter maps those outputs to `CaseData`.
 
 ## Quick start
 
@@ -65,7 +65,7 @@ All 57 files parse: about 5,600 records, 5,339 of them timestamped. All 56 `MANI
 - **Phone exports:** attributed to their custodian, with direction resolving sender and recipient.
 - **Calendar and location:** the calendar yields 224 events, and the semantic location history yields 509 visits and movements, with low-confidence items flagged.
 
-`tests/test_formats.py` re-runs Kestrel as a regression test whenever `cases/kestrel/` is present.
+The Kestrel ZIP is exercised by `tests/test_formats.py`, `tests/test_reason.py`, `tests/test_ml.py`, `tests/test_media.py`, `tests/test_vision.py`, and `tests/test_label_llm.py`. Demo install and chat are covered by `tests/test_demo_install.py`, `tests/test_api_controls.py`, and `tests/test_chat.py`. The committed-snapshot smoke test in `tests/test_api_controls.py` installs Kestrel, checks the audit chain and trace, and replays all four recorded answers.
 
 ## Pipeline
 
@@ -240,7 +240,7 @@ uvicorn mapletrace_api.app:app --port 8000      # CORS allows localhost:5173 and
 | GET | `/status/{jobId}` | `{status: processing \| ready \| failed, progress, stage, message, caseId}` |
 | GET | `/case` | Latest ready case as `CaseData` (drop-in for the frontend's `getCase()`) |
 | GET | `/cases`, `/cases/{caseId}` | List cases; one case as `CaseData` |
-| GET | `/cases/{caseId}/{section}` | `graph`, `gaps`, `insights`, `suggestions`, `contradictions`, `explanations`, `timeline`, `audit`, `changes`, `sources`, `uncertainTimes`, `missingPeriods`, `sourceGroups`, `signals` |
+| GET | `/cases/{caseId}/{section}` | `graph` returns `{nodes, edges}`. Sections also available individually are `nodes`, `edges`, `gaps`, `insights`, `suggestions`, `contradictions`, `explanations`, `timeline`, `audit`, `changes`, `sources`, `uncertainTimes`, `missingPeriods`, `sourceGroups`, and `signals` |
 | GET | `/cases/{caseId}/source?id=EV-071:seq=40162` | One cited record in full (source inspector) |
 | GET | `/cases/{caseId}/evidence/{evidenceId}` | The original evidence file (read-only copy), as an attachment. `?inline=true` renders images, video, audio and PDF in place; other formats stay attachments (`nosniff`, sandboxed) |
 | GET | `/cases/{caseId}/evidence/{evidenceId}/view?locator=&offset=&limit=` | The stored copy in a viewable form, with a citation resolved to a position. `locator` is the label after `EV-xxx:` in a source ID (`event_id=BDG-000615`, `row=71`, `line=14`). Returns file metadata (`sha256`, `bytes`, `format`, `evidenceType`, `parseStatus`, `manifestMatch`, `recordCount`), `kind` (`table` \| `text` \| `json` \| `document` \| `image` \| `video` \| `audio` \| `pdf` \| `binary`), `mediaType`, `notes`, and one window: `table: {columns, total, offset, limit, items: [{row, line, cells}]}` (row numbers as ingestion counts them: header row 1) or `lines: {unit: line \| paragraph, total, offset, limit, items: [{n, text, label?, truncated?}]}`. `target: {locator, resolved, recordIds, sharedRecordIds, locators, ranges: [{start, end, colStart?, colEnd?}], sharedRanges, page, whole, note?}` gives 0-based item ranges taken from each record's `locator_json`; without `offset` the window opens around the first range. When records share a label, the board source excerpt picks the cited one and the rest are `sharedRanges`. `limit` 1–5000 (default 1000); lines are capped at 4,000 characters. JSON is pretty-printed (`pretty: true`), so its line numbers refer to the rendering |
@@ -249,21 +249,24 @@ uvicorn mapletrace_api.app:app --port 8000      # CORS allows localhost:5173 and
 | GET | `/cases/{caseId}/audit-chain` | `{verified, head, checks: [{source, ok, message}], entries: [{seq, time, stage, action, fileId, detail, hash, prevHash, source: ingest \| analysis}]}`. `verified` re-runs `mapletrace_ingest verify` (database hash, chain, evidence hashes), checks the analysis chain continues from the ingestion head, and checks the board/analysis outputs against their logged hashes. A corrupt or schema-less SQLite file is a failed check (`verified: false`), not a 500 |
 | POST | `/cases/{caseId}/evidence` | Add a ZIP of new evidence. Re-ingests everything as a new version and reports what changed |
 | POST | `/demo` | Install the committed Kestrel snapshot and return `{caseId}` (`404 no_demo_snapshot` if it is missing). Reused until the snapshot changes; a stale install is replaced, keeping its `overrides.jsonl` (then `jobId` names the re-analysis that re-applies them) |
-| GET | `/health` | Liveness check (used by Docker); `llmLive` is true when the investigator provider's key allows `analysis_mode=live`; `models: {role: {model: "provider:model", live}}` (no keys) |
-| GET | `/cases/{caseId}/trace?after=N` | Run trace events (ingestion and analysis) with a replay clock, readable while the job runs: `{status, timing, events, next}`. See [`TRACE.md`](TRACE.md) |
+| GET | `/health` | Docker readiness check. `ok` requires a writable data directory and a readable demo snapshot. `llmLive` is true when the investigator provider's key and server policy allow live analysis. `models` includes each role's model and key availability |
+| GET | `/cases/{caseId}/trace?after=N` | Events from the active ingestion job or latest published version. Returns `{status, timing, events, next}` and a public `message` when the run failed. See [`TRACE.md`](TRACE.md) |
 | GET | `/chat/status?case_id=` | Case chat availability, mode (`live` with a key and `MAPLETRACE_ALLOW_LIVE` enabled, `replay` otherwise) and suggested questions with a `recorded` flag. See [`frontend/CHAT.md`](../frontend/CHAT.md) |
-| POST | `/cases/{caseId}/chat` (`{message, thread_id?}`) | Cited answer `{thread_id, message: {role, content, evidence_status, citations, summary, observations, inference, unknowns}, suggested, replayed, model_calls}`. `503 needs_api_key` when the answer is not recorded and no key is set; `403 replay_only` when the server disables live model work (`MAPLETRACE_ALLOW_LIVE=0`). See [`frontend/CHAT.md`](../frontend/CHAT.md) |
+| POST | `/cases/{caseId}/chat` (`{message, thread_id?}`) | Cited answer `{thread_id, message: {role, content, evidence_status, citations, summary, observations, inference, unknowns}, suggested, replayed, model_calls, steps}`. `steps` records the tool activity shown in the chat UI. `503 needs_api_key` when the answer is not recorded and no key is set; `403 replay_only` when the server disables live model work (`MAPLETRACE_ALLOW_LIVE=0`). See [`frontend/CHAT.md`](../frontend/CHAT.md) |
 | GET / POST | `/cases/{caseId}/overrides` | Read or record investigator corrections (`dismiss`, `confirm`, `set_status`, `set_label`, `note`, `reject_link`) |
 
 Errors are always `{"error": {"code", "message"}}`, including framework 404s (`not_found`), request validation (`validation_error`, 422) and unexpected faults (`internal`, 500; the detail is logged server-side and never returned). Uploads are capped at `MAPLETRACE_MAX_UPLOAD_MB` (default 100). LLM models are set per role; see [Choosing models](#choosing-models). Case data lives under `$MAPLETRACE_DATA/cases/<caseId>/` (default `backend/data/`): uploads, numbered ingestion and analysis versions, and `overrides.jsonl`.
+
+When several records share a locator label, `viewer.py` uses `split_by_excerpt` to identify the cited record on the `/view` route and exposes other matching ranges separately. The frozen Kestrel snapshot keeps its original analysis record IDs.
 
 **Abuse controls.** Because the public deployment has no accounts, the API bounds expensive work by default:
 
 - `MAPLETRACE_READ_ONLY` (`1`/`0`, default `0`): the strict public-demo switch. When on, every analyst mutation (`POST /upload`, `POST /cases/{id}/evidence`, `POST /cases/{id}/overrides`) returns `403 read_only`, the API docs (`/docs`, `/redoc`, `/openapi.json`) do not exist and return the ordinary `404 not_found`, and chat is replay-only even when a provider key is configured (an uncached question returns `403 replay_only`). `POST /demo`, every GET and recorded Kestrel answers keep working. The Vultr deployment sets it to `1`; local development leaves it off. It is read at process start, so a change needs a restart.
 - `MAPLETRACE_ALLOW_UPLOADS` (`1`/`0`, default `1`): when `0`, every `POST /upload` and `POST /cases/{id}/evidence` returns `403 uploads_disabled`, whatever the analysis mode. `POST /demo` and every read route keep working, so a public deployment can serve the committed Kestrel demo and its recorded answers without accepting new data. The Vultr deployment sets it to `0`.
-- `MAPLETRACE_ALLOW_LIVE` (`1`/`0`, default `1`): when `0`, billed model work is refused. `POST /upload` with `analysis_mode=live` returns `403 live_disabled`, chat records nothing (an uncached question returns `403 replay_only`; recorded answers still replay), and overrides or added evidence on a live-analysis case return `403 live_disabled` because their re-analysis would record new responses. The Vultr deployment sets it to `0`.
+- `MAPLETRACE_ALLOW_LIVE` (`1`/`0`, default `1`): when `0`, uploads with `analysis_mode=live` or `llm=true` and changes to a live-analysis case return `403 live_disabled`. Recorded chat remains available. Uncached questions return `403 replay_only`. The Vultr deployment sets it to `0`.
 - `MAPLETRACE_API_TOKEN` (optional): when set, mutating endpoints (`/upload`, `/cases/{id}/chat`, `/cases/{id}/evidence`, `/cases/{id}/overrides`) require `Authorization: Bearer <token>`. `POST /demo` stays public so the demo entry point keeps working.
 - `MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN` (default 60), `MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN` (default 30) and `MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN` (default 12): per-client sliding windows; `0` disables a limit and an exceeded limit returns `429 rate_limited`. The public deployment uses 6/10/6. Limits are in-process, so they reset on restart and do not span replicas.
+- `MAPLETRACE_AUDIT_RATE_LIMIT_PER_MIN` (default 6) applies the same per-client policy to audit verification.
 - `MAPLETRACE_TRUST_PROXY` (default `0`): with a known reverse proxy, take the client address from the last `X-Forwarded-For` hop. The Vultr compose enables it because Caddy is the only public entry point.
 - `GET /health` adds `policy: {readOnly, uploads, liveUploads, liveChat, tokenRequired, chatRateLimitPerMinute, uploadRateLimitPerMinute}` (never keys); its `llmLive` is true only when a key is configured *and* live work is allowed.
 - `GET /status/{jobId}` returns the run summary without `out_dir`; no absolute server paths are exposed.
@@ -287,7 +290,7 @@ With `MAPLETRACE_ALLOW_UPLOADS=0`, existing cases stay readable: the allow flags
 - **Readable titles:** nodes may carry `displayLabel` (at most 44 characters), `displaySummary` and `labelOrigin` (`rules` \| `llm`); `sources[]` carry `fileLabel` (the MANIFEST.csv title). Presentation only; `label` and `summary` are unchanged. See [LABELS.md](LABELS.md).
 
 ## Not done yet
-- **Content analysis:** OCR, speech-to-text and vision on media. Videos are flagged as "failed extraction" gaps with a "analyse video already in the case" next step.
+- **Content analysis:** OCR and speech-to-text. See [Photos and video](#photos-and-video) for the available vision annotations.
 - **Cleaning rules from the plan:** reader clock drift correction, plate edit distance, message noise classifier, RFID single misses.
 - **Scorer:** an evaluation against the locally generated answer key (`make data-truth`).
 - **Not parsed yet:** XLSX, phone backup SQLite databases, disk images. They're hashed and listed as `unsupported`.

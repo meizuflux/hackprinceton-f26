@@ -10,31 +10,28 @@ Web.
 
 ## Users
 
-Mapletrace serves people reviewing evidence across domains, including insurance fraud investigators, crime scene investigators, detectives, and lawyers. It is not tied to one profession or case type. The immediate audience is hackathon judges watching a three-minute demonstration. The prototype must work reliably and look appealing.
+Mapletrace serves people reviewing evidence across domains, including insurance fraud investigators, detectives, and lawyers. The portfolio showcase gives visitors a three-minute walkthrough of a fictional investigation.
 
 ## Product Purpose
 
 Help reviewers explore case evidence, inspect relationships, identify gaps, and decide what evidence to seek next while keeping the original sources accessible.
 
-Demo success means a clear, reliable path from the landing page's single demo action through the replayed analysis run of the fictional Kestrel case to an inspectable evidence board, ranked gaps, suggested evidence, source inspection, and an audit trail. ZIP uploads are switched off for the HackPrinceton demo: upload entries stay visible but disabled, with the reason beside them.
+Demo success means a clear, reliable path from the landing page's single demo action through the replayed analysis of the fictional Kestrel case to an inspectable evidence board, ranked gaps, suggested evidence, source inspection, recorded chat, and an audit trail. On the public demo, upload entries stay visible and disabled, with the reason beside them.
 
 ## Operating Context
 
-- This is a hackathon prototype using fictional, disposable case data.
+- The public showcase uses fictional case data and runs in read-only mode. Local or self-hosted deployments can enable ZIP ingestion and investigator corrections.
 - The main workspace is an interactive evidence board intended to remain usable on laptop screens, with pan, zoom, fit view, and a minimap.
 - Reviewers can inspect entities, relationships, gaps, insights, suggestions, and source excerpts within the same workspace.
-- The current session is temporary; case changes are not persisted between sessions.
+- The backend stores case data, numbered ingestion and analysis versions, and investigator corrections on disk.
 
 ## Capabilities and Constraints
 
 - Use Vite, React, TypeScript, React Flow, TanStack Query, and Bun 1.4.4 for dependencies and scripts.
-- Keep API contracts and synthetic fixtures separate from presentation. `frontend/src/api/types.ts` defines `CaseApi`; `frontend/src/api/client.ts` owns the replaceable mock adapter. UI data loads through TanStack Query.
-- Support ZIP selection and simulated ingestion progress. The current adapter does not read or upload ZIP contents, parse files, or perform real analysis. Make this limitation visible beside upload controls.
+- Load backend case data through `CaseApi` and TanStack Query. The separate mock adapter uses fictional fixtures and simulates upload progress without reading the ZIP. Disclose that behavior beside mock upload controls.
 - Every graph relationship, gap, and insight must expose original source citations. Preserve source inspection for suggested evidence and audit records as well.
 - Distinguish observed evidence from inference. A gap is not proof.
-- Fixture hashes and confidence scores are illustrative, not computed. Bundled source excerpts are fictional; no real source files are included.
-- Replace the mock API adapter when the Python backend becomes available.
-- Professional production workflows, real ingestion behavior, persistence, and deployment beyond the prototype remain undecided.
+- Preserve computed evidence hashes and original record locators. The public snapshot and mock fixtures both represent fictional evidence.
 
 ## Brand Commitments
 
@@ -54,52 +51,36 @@ Preserve keyboard access to the upload flow and source inspector. The upload mod
 
 ## Intended Workflow and Roadmap
 
-The longer-term product direction is to accept a synthetic or CFReDS-style evidence bundle containing examples such as messages, location CSVs, photo metadata, and short statements. A future ingestion service could clean and reduce noise, use traditional machine-learning methods for clustering, anomaly detection, and pattern discovery, then use a reasoning agent to connect evidence and raise questions. The resulting graph could be written to a filesystem and explored as a mind map.
-
-The envisioned map includes people, locations, devices, events, and statements, with temporal, spatial, communication, and claim relationships. Selecting a gap should explain why it matters, which claims it affects, what is missing, and what evidence artifact or concrete query might help. Inferences and recommendations should be clearly distinguished from observations and cited. An audit view should link agent steps and outputs to their citations.
-
-Potential future inputs include DNA or other biological data, timestamped video and photos, messages, location records, written statements, and interviews. Real multimedia or biological-data ingestion is not implemented, and safe handling, supported formats, and workflow requirements remain open.
+Reviewers work from an evidence bundle containing files such as messages, location logs, photos, and statements. The board connects people, locations, devices, events, and statements. Selecting a gap should explain why it matters, which claims it affects, what is missing, and which artifact or request could clarify it. Reviewers can follow citations back to the relevant row, line, page, or other record locator.
 
 ## Current Prototype
 
-The frontend implements the synthetic demo path: ZIP selection, staged mock progress, evidence board, gap and insight inspection, source expansion, relationship inspection, and audit trail. The board uses custom pinned cards on a cork surface in a dark workspace. The upload and source inspector support keyboard interaction as described above.
+The React workspace supports story and full-graph views, relationship and source inspection, raw evidence, an audit trail, and case chat. In the public showcase, the board plays back a finished Kestrel snapshot. Its four suggested chat questions replay recorded answers with citations.
 
-The current fictional case contains about eight nodes; a legible 50–150-node case is an aspiration, not a demonstrated capability. There is a simple pin search; advanced filtering and a time scrubber are not implemented. No backend exists. ZIP selection validates mock metadata only: the app does not read or send ZIP contents, parse files, persist a graph, or perform real analysis. Current progress, hashes, confidence values, and rankings are illustrative. No data is persisted between sessions.
+## Backend and API
 
-The current frontend types cover cases, nodes, edges, sources, gaps, insights, suggestions, audit records, uploads, and ingestion progress. They are a local API seam, not a finalized backend contract. The frontend reads case data through TanStack Query and does not import fixtures directly in UI components.
-
-## Proposed Backend and API Direction
-
-The intended backend direction is a Python service combining traditional ML with LangChain Deep Agents ([project](https://github.com/langchain-ai/deepagents)). OpenAI versus Anthropic, hosting such as Vultr, deployment design, and model/data policies are undecided. No backend implementation or confirmed endpoint contract exists.
-
-An initial integration proposal is `POST /upload` returning a `jobId`, `GET /status/:id` for progress polling, and `GET /graph`, `/gaps`, `/insights`, and `/audit` for results. Source retrieval, case/job scoping, persistence, authorization, and detailed error behavior require design before implementation.
-
-Conceptual data includes nodes with identifier/type/label/citations and optional anomaly score; edges with endpoints/type/optional timestamp/citations; gaps with description, 0–1 score, affected claims, suggested evidence, and citations; and insights with text, score, and citations. These are planning notes only. The frontend currently has additional display/source fields; schema alignment, score meaning, and citation representation are undecided.
+The Python backend verifies and parses ZIP evidence, stores normalized records in SQLite, and produces versioned analysis. Deterministic rules produce findings; classical ML and optional LangChain Deep Agents add cited signals and insights. The audit trail connects the original evidence hashes to the generated outputs. The FastAPI service exposes case-scoped evidence, findings, audit and chat endpoints, plus upload jobs when enabled. See the [backend guide](backend/README.md) for contracts and configuration.
 
 ## Demo Success
 
 - A judge can follow the path from the landing page to the replayed board in under three minutes.
-- The upload flow visibly identifies itself as simulated and completes reliably.
+- The public upload entry explains that uploads are disabled. Where the mock upload flow is available, it identifies itself as simulated.
 - The board is legible and usable on a laptop with pan, zoom, fit view, and minimap.
 - Reviewers can open gaps, insights, relationships, suggestions, and audit entries and reach their cited source material.
 - Ranking and next steps are easy to find, and uncertainty is represented clearly.
 - No demo screen implies that mock ingestion parses ZIP files or performs real analysis.
 
-There are no validated analytical results, real case data, computed confidence scores, testimonials, customer proof, or professional efficacy claims. No numerical user or performance targets have been validated.
+Kestrel demonstrates functionality with fictional data. Professional efficacy and numerical user or performance targets remain unvalidated.
 
 ## Evidence on Hand
 
-- `frontend/src/api/fixtures.ts`: disposable fictional case, sources, excerpts, relationships, ranked gaps, insights, suggestions, and audit records.
-- `frontend/src/api/contract.test.ts`: fixture citation integrity and mock upload state-transition checks.
-- `frontend/README.md`: local and container demo instructions and backend integration seam.
-- `frontend/src/api/types.ts` and `frontend/src/api/client.ts`: frontend contracts and replaceable mock adapter.
+- [Kestrel case](cases/kestrel/README.md), the committed analysis snapshot, and the recorded replay caches.
+- [Documentation index](README.md#docs) for local setup, API contracts, and the design system.
 
 ## Open Decisions
 
-- Which first case type and dataset should guide backend work, and what is the intended role of insurance workflows?
+- Which professional workflow and dataset should guide further validation?
 - Which user group and review tasks should be validated first? What are typical case sizes and evidence volumes?
-- How will original source files, excerpts, timestamps, and hashes be stored and cited with reliable provenance?
-- What backend schema, source endpoints, job/case scoping, persistence, and error behavior will be adopted?
 - How will ML and agent outputs be scored, calibrated, reviewed, and explained?
 - Which provider, hosting environment, privacy policy, and retention controls are acceptable for sensitive evidence?
 - Which evidence formats and size limits are required, especially for video, audio, and biological data?

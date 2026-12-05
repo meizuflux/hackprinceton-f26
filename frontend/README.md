@@ -24,7 +24,7 @@ Add dependencies with `bun add <package>` or `bun add -d <package>` and commit `
 `VITE_API_BASE_URL` selects the adapter (see `.env.example`):
 
 - **Unset in development, or a base URL such as `/api`:** the live adapter. In development Vite proxies `/api` to `MAPLETRACE_API_URL` (default `http://127.0.0.1:8000`) and strips the prefix. Cases persist in `backend/data/`.
-- **`mock`:** the fixture adapter. Production builds also use the mock unless `VITE_API_BASE_URL` is set at build time.
+- **`mock`:** the fixture adapter. Use `make frontend-build-mock` for a standalone build. `make frontend-build` uses `/api` by default.
 
 Chat follows `VITE_API_BASE_URL` (same-origin `/api` in development), or uses `VITE_CHAT_API_BASE_URL` verbatim when set.
 
