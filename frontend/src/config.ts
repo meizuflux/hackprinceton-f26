@@ -1,5 +1,5 @@
 /**
- * ZIP uploads are switched off for the HackPrinceton demo: the fictional Kestrel case is the
+ * ZIP uploads are switched off for the public demo: the fictional Kestrel case is the
  * only entry point. The upload flow stays in the code; set this to true to bring it back on
  * the landing page, the project manager and /projects/new.
  */
@@ -9,4 +9,4 @@ export const UPLOADS_ENABLED = false;
 export const DEMO_CASE_ID = "kestrel-demo";
 
 /** Shown beside every disabled upload control. */
-export const UPLOADS_OFF_REASON = "Uploads are off for the HackPrinceton demo.";
+export const UPLOADS_OFF_REASON = "Live uploads are disabled on the public demo.";

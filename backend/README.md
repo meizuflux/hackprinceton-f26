@@ -65,7 +65,7 @@ All 57 files parse: about 5,600 records, 5,339 of them timestamped. All 56 `MANI
 - **Phone exports:** attributed to their custodian, with direction resolving sender and recipient.
 - **Calendar and location:** the calendar yields 224 events, and the semantic location history yields 509 visits and movements, with low-confidence items flagged.
 
-`tests/test_formats.py` re-runs Kestrel as a regression test whenever `cases/kestrel/` is present.
+The Kestrel ZIP is exercised by `tests/test_formats.py`, `tests/test_reason.py`, `tests/test_ml.py`, `tests/test_media.py`, `tests/test_vision.py`, and `tests/test_label_llm.py`. The demo install and chat entry points are covered by `tests/test_demo_install.py`, `tests/test_api_controls.py`, and `tests/test_chat.py`.
 
 ## Pipeline
 
@@ -240,7 +240,7 @@ uvicorn mapletrace_api.app:app --port 8000      # CORS allows localhost:5173 and
 | GET | `/status/{jobId}` | `{status: processing \| ready \| failed, progress, stage, message, caseId}` |
 | GET | `/case` | Latest ready case as `CaseData` (drop-in for the frontend's `getCase()`) |
 | GET | `/cases`, `/cases/{caseId}` | List cases; one case as `CaseData` |
-| GET | `/cases/{caseId}/{section}` | `graph`, `gaps`, `insights`, `suggestions`, `contradictions`, `explanations`, `timeline`, `audit`, `changes`, `sources`, `uncertainTimes`, `missingPeriods`, `sourceGroups`, `signals` |
+| GET | `/cases/{caseId}/{section}` | `graph` returns `{nodes, edges}`. Sections also available individually are `nodes`, `edges`, `gaps`, `insights`, `suggestions`, `contradictions`, `explanations`, `timeline`, `audit`, `changes`, `sources`, `uncertainTimes`, `missingPeriods`, `sourceGroups`, and `signals` |
 | GET | `/cases/{caseId}/source?id=EV-071:seq=40162` | One cited record in full (source inspector) |
 | GET | `/cases/{caseId}/evidence/{evidenceId}` | The original evidence file (read-only copy), as an attachment. `?inline=true` renders images, video, audio and PDF in place; other formats stay attachments (`nosniff`, sandboxed) |
 | GET | `/cases/{caseId}/evidence/{evidenceId}/view?locator=&offset=&limit=` | The stored copy in a viewable form, with a citation resolved to a position. `locator` is the label after `EV-xxx:` in a source ID (`event_id=BDG-000615`, `row=71`, `line=14`). Returns file metadata (`sha256`, `bytes`, `format`, `evidenceType`, `parseStatus`, `manifestMatch`, `recordCount`), `kind` (`table` \| `text` \| `json` \| `document` \| `image` \| `video` \| `audio` \| `pdf` \| `binary`), `mediaType`, `notes`, and one window: `table: {columns, total, offset, limit, items: [{row, line, cells}]}` (row numbers as ingestion counts them: header row 1) or `lines: {unit: line \| paragraph, total, offset, limit, items: [{n, text, label?, truncated?}]}`. `target: {locator, resolved, recordIds, sharedRecordIds, locators, ranges: [{start, end, colStart?, colEnd?}], sharedRanges, page, whole, note?}` gives 0-based item ranges taken from each record's `locator_json`; without `offset` the window opens around the first range. When records share a label, the board source excerpt picks the cited one and the rest are `sharedRanges`. `limit` 1–5000 (default 1000); lines are capped at 4,000 characters. JSON is pretty-printed (`pretty: true`), so its line numbers refer to the rendering |
@@ -252,10 +252,12 @@ uvicorn mapletrace_api.app:app --port 8000      # CORS allows localhost:5173 and
 | GET | `/health` | Liveness check (used by Docker); `llmLive` is true when the investigator provider's key allows `analysis_mode=live`; `models: {role: {model: "provider:model", live}}` (no keys) |
 | GET | `/cases/{caseId}/trace?after=N` | Run trace events (ingestion and analysis) with a replay clock, readable while the job runs: `{status, timing, events, next}`. See [`TRACE.md`](TRACE.md) |
 | GET | `/chat/status?case_id=` | Case chat availability, mode (`live` with a key and `MAPLETRACE_ALLOW_LIVE` enabled, `replay` otherwise) and suggested questions with a `recorded` flag. See [`frontend/CHAT.md`](../frontend/CHAT.md) |
-| POST | `/cases/{caseId}/chat` (`{message, thread_id?}`) | Cited answer `{thread_id, message: {role, content, evidence_status, citations, summary, observations, inference, unknowns}, suggested, replayed, model_calls}`. `503 needs_api_key` when the answer is not recorded and no key is set; `403 replay_only` when the server disables live model work (`MAPLETRACE_ALLOW_LIVE=0`). See [`frontend/CHAT.md`](../frontend/CHAT.md) |
+| POST | `/cases/{caseId}/chat` (`{message, thread_id?}`) | Cited answer `{thread_id, message: {role, content, evidence_status, citations, summary, observations, inference, unknowns}, suggested, replayed, model_calls, steps}`. `steps` records the tool activity shown in the chat UI. `503 needs_api_key` when the answer is not recorded and no key is set; `403 replay_only` when the server disables live model work (`MAPLETRACE_ALLOW_LIVE=0`). See [`frontend/CHAT.md`](../frontend/CHAT.md) |
 | GET / POST | `/cases/{caseId}/overrides` | Read or record investigator corrections (`dismiss`, `confirm`, `set_status`, `set_label`, `note`, `reject_link`) |
 
 Errors are always `{"error": {"code", "message"}}`, including framework 404s (`not_found`), request validation (`validation_error`, 422) and unexpected faults (`internal`, 500; the detail is logged server-side and never returned). Uploads are capped at `MAPLETRACE_MAX_UPLOAD_MB` (default 100). LLM models are set per role; see [Choosing models](#choosing-models). Case data lives under `$MAPLETRACE_DATA/cases/<caseId>/` (default `backend/data/`): uploads, numbered ingestion and analysis versions, and `overrides.jsonl`.
+
+When several records share a locator label, `viewer.py` uses `split_by_excerpt` to identify the cited record on the `/view` route and exposes other matching ranges separately. The frozen Kestrel snapshot keeps its original analysis record IDs.
 
 **Abuse controls.** Because the public deployment has no accounts, the API bounds expensive work by default:
 
@@ -287,7 +289,7 @@ With `MAPLETRACE_ALLOW_UPLOADS=0`, existing cases stay readable: the allow flags
 - **Readable titles:** nodes may carry `displayLabel` (at most 44 characters), `displaySummary` and `labelOrigin` (`rules` \| `llm`); `sources[]` carry `fileLabel` (the MANIFEST.csv title). Presentation only; `label` and `summary` are unchanged. See [LABELS.md](LABELS.md).
 
 ## Not done yet
-- **Content analysis:** OCR, speech-to-text and vision on media. Videos are flagged as "failed extraction" gaps with a "analyse video already in the case" next step.
+- **Content analysis:** OCR and speech-to-text. See [Photos and video](#photos-and-video) for the available vision annotations.
 - **Cleaning rules from the plan:** reader clock drift correction, plate edit distance, message noise classifier, RFID single misses.
 - **Scorer:** an evaluation against the locally generated answer key (`make data-truth`).
 - **Not parsed yet:** XLSX, phone backup SQLite databases, disk images. They're hashed and listed as `unsupported`.
