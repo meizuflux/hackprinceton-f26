@@ -1,10 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api/client";
 import { isApiError } from "./api/http";
 import { loadRetryDelay, shouldRetryLoad } from "./api/retry";
 import type { Selection } from "./components/Inspector";
-import { WorkspaceRoute } from "./components/WorkspaceRoute";
 import {
   Landing,
   ProjectManager,
@@ -14,7 +21,18 @@ import { UploadModal } from "./onboarding/UploadModal";
 import { caseOpenFailure, loadDemoCase } from "./onboarding/demo-open";
 import { useCaseUpload } from "./onboarding/useCaseUpload";
 import { replayRequested, requestReplay } from "./replay/intent";
-import { casePath, useRouter } from "./routing";
+import { casePath, useRouter, type AppRoute } from "./routing";
+
+const WorkspaceRoute = lazy(() =>
+  import("./components/WorkspaceRoute").then((module) => ({
+    default: module.WorkspaceRoute,
+  })),
+);
+
+/** Only active case routes fetch GET /case; landing and project routes must not. */
+export function shouldFetchCase(kind: AppRoute["kind"]): boolean {
+  return kind === "case";
+}
 
 export default function App() {
   const { route, navigate } = useRouter();
@@ -47,10 +65,7 @@ export default function App() {
   const caseQuery = useQuery({
     queryKey: ["case", routeCaseId ?? "latest"],
     queryFn: () => api.getCase(routeCaseId),
-    enabled:
-      route.kind === "case" ||
-      route.kind === "projects" ||
-      route.kind === "new-project",
+    enabled: shouldFetchCase(route.kind),
     retry: (count, error) => shouldRetryLoad(count, error),
     retryDelay: loadRetryDelay,
     // A case opened while its import still runs becomes loadable when it finishes.
@@ -179,23 +194,35 @@ export default function App() {
           error={error || demoError}
         />
       ) : (
-        <WorkspaceRoute
-          route={route}
-          navigate={navigate}
-          data={caseQuery.data}
-          opening={caseOpening}
-          notReady={caseNotReady}
-          notFound={caseNotFound}
-          error={caseQuery.error}
-          onRetry={() => void caseQuery.refetch()}
-          onCaseFailed={markCaseFailed}
-          projects={listedProjects}
-          projectName={
-            projects.find((project) => project.caseId === routeCaseId)?.name
+        <Suspense
+          fallback={
+            <main
+              className="workspace-loading"
+              role="status"
+              aria-live="polite"
+            >
+              Loading workspace…
+            </main>
           }
-          focusSelection={focusSelection}
-          onFocusSelection={setFocusSelection}
-        />
+        >
+          <WorkspaceRoute
+            route={route}
+            navigate={navigate}
+            data={caseQuery.data}
+            opening={caseOpening}
+            notReady={caseNotReady}
+            notFound={caseNotFound}
+            error={caseQuery.error}
+            onRetry={() => void caseQuery.refetch()}
+            onCaseFailed={markCaseFailed}
+            projects={listedProjects}
+            projectName={
+              projects.find((project) => project.caseId === routeCaseId)?.name
+            }
+            focusSelection={focusSelection}
+            onFocusSelection={setFocusSelection}
+          />
+        </Suspense>
       )}
       {uploadOpen && (
         <UploadModal

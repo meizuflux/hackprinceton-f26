@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { shouldFetchCase } from "./App";
 import { casePath, insightsPath, insightsTabs, parseRoute } from "./routing";
 
 describe("application routes", () => {
@@ -108,5 +109,13 @@ describe("application routes", () => {
     expect(() =>
       insightsPath("a", "other" as (typeof insightsTabs)[number]),
     ).toThrow();
+  });
+
+  it("only fetches GET /case on active case routes, never on projects or welcome", () => {
+    expect(shouldFetchCase("case")).toBe(true);
+    expect(shouldFetchCase("projects")).toBe(false);
+    expect(shouldFetchCase("new-project")).toBe(false);
+    expect(shouldFetchCase("welcome")).toBe(false);
+    expect(shouldFetchCase("not-found")).toBe(false);
   });
 });
