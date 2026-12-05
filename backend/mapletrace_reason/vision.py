@@ -6,7 +6,8 @@ investigator, so the recorded investigator and chat caches stay valid (backend/t
 
 Cache: `llm_cache/vision-<archive sha256>.jsonl`, one JSON object per request, keyed on
 (evidence sha256, frame time, prompt text, model). The key does not involve decoded pixels, so a replay never opens
-an image or decodes video. Recording needs Pillow and, for video, an `ffmpeg` binary.
+an image or decodes video. Recording needs Pillow and, for video, an `ffmpeg` binary. Damaged lines are skipped so a
+partial or concurrent write cannot block replay; the writable cache takes the override history's advisory lock.
 
 Modes follow the LLM layer: `record` answers from the cache and otherwise calls the model (billed); `replay`, or
 `record` without the vision model's API key (`models.py`), only reads the cache. A miss skips that image and is
@@ -29,6 +30,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+# The override history owns the cross-process advisory lock for append-only JSONL. Reuse it here so concurrent
+# recorders cannot interleave a line, including on Windows.
+from .history import _locked_overrides as _locked_jsonl
 from .media import media_rows
 
 FRAMES = (0.1, 0.5, 0.9)   # video frames at these fractions of the duration
@@ -58,15 +62,48 @@ def request_key(evidence_sha256: str, frame_s: float | None, prompt: str, model:
 
 
 class VisionCache:
+    """An append-only JSONL cache shared by the vision and display-label stages.
+
+    Loading skips damaged lines instead of failing the whole replay, and appends take the same advisory lock as the
+    investigator override history, so a partial trailing line or another process cannot corrupt a new entry.
+    """
+
     def __init__(self, path: Path, mode: str):
         self.path, self.mode = Path(path), mode
         self.hits = self.misses = self.recorded = 0
+        self.corrupt = 0          # malformed, truncated or non-UTF-8 lines skipped while loading
         self.entries: dict[str, dict] = {}
-        if self.path.exists():
-            for line in self.path.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    row = json.loads(line)
-                    self.entries[row["key"]] = row
+        self._load()
+
+    def _load(self) -> None:
+        """Load every intact entry; a damaged line costs only that entry, never the replay."""
+        if not self.path.exists():
+            return
+        try:
+            with _locked_jsonl(self.path, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            self.corrupt += 1
+            return
+        for raw in data.split(b"\n"):
+            if not raw.strip():
+                continue
+            try:
+                # Strict UTF-8: replacing invalid bytes would silently mutate a recorded result.
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                self.corrupt += 1
+                continue
+            try:
+                row = json.loads(line)
+            except (TypeError, ValueError):
+                self.corrupt += 1
+                continue
+            if (not isinstance(row, dict) or not isinstance(row.get("key"), str)
+                    or not isinstance(row.get("result"), dict)):
+                self.corrupt += 1
+                continue
+            self.entries[row["key"]] = row
 
     def get(self, key: str) -> dict | None:
         row = self.entries.get(key)
@@ -76,11 +113,19 @@ class VisionCache:
     def put(self, row: dict) -> None:
         if self.mode == "replay" or row["key"] in self.entries:
             return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(row, ensure_ascii=False) + "\n"
+        with _locked_jsonl(self.path, "a+b") as fh:
+            # Check the tail under the lock: another process may have crashed mid-line after this cache loaded.
+            if fh.seek(0, os.SEEK_END):
+                fh.seek(-1, os.SEEK_END)
+                if fh.read(1) != b"\n":
+                    fh.write(b"\n")
+            fh.write(payload.encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
         self.entries[row["key"]] = row
         self.recorded += 1
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 # ---------------------------------------------------------------- decoding (recording only)
