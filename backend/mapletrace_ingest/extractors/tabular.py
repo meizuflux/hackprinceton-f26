@@ -6,6 +6,7 @@ from collections import Counter
 
 from ..classify import norm_col
 from ..entities import looks_like_person
+from ..privacy import PROTECTED_KEYS
 from ..timeparse import parse_timestamp
 from . import Outcome
 
@@ -135,7 +136,8 @@ def extract_table(ctx, file_id: int, evidence_type: str, payload: dict, decision
             event = row.get(cmap.get("event", ""), None) or row.get(cmap.get("body", ""), None)
             place = row.get(cmap.get("location_name", ""), None)
             lat, lon = _scaled(row, cmap, "lat"), _scaled(row, cmap, "lon")
-            summary = event or "; ".join(f"{k}={v}" for k, v in list(extras.items())[:6])
+            summary_fields = [(k, v) for k, v in extras.items() if not PROTECTED_KEYS.search(k)]
+            summary = event or "; ".join(f"{k}={v}" for k, v in summary_fields[:6])
             if place:
                 summary = f"{summary} @ {place}"
             rid = ctx.add_record(file_id, "event", ts=ts, actor=actor, content=summary, lat=lat, lon=lon,

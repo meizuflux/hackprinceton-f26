@@ -248,7 +248,7 @@ class CaseChat:
     def answer(self, question: str, history: list[tuple[str, str]], chat_model, prior_ids: set[int] | None = None) -> Answer:
         """Run the tool loop. `history` holds earlier (question, answer text) pairs of this thread. Exceptions from the
         model (including `CacheMiss` in replay mode) propagate to the caller; nothing is stored here."""
-        from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+        from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
         self._load()
         seen: set[int] = set(prior_ids or ())
@@ -256,7 +256,7 @@ class CaseChat:
         steps: list[dict] = []
         tools = self.tools(seen, calls, steps)
         model = chat_model.bind_tools(list(tools.values()))
-        messages = [SystemMessage(SYSTEM_PROMPT.format(tz=self.tz))]
+        messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT.format(tz=self.tz))]
         for q, a in history[-HISTORY_TURNS:]:
             messages += [HumanMessage(q), AIMessage(a)]
         messages.append(HumanMessage(question))
@@ -266,7 +266,7 @@ class CaseChat:
             misses = getattr(cache, "misses", None)
             t0 = time.perf_counter()
             resp = model.invoke(messages)
-            cached = misses is not None and cache.misses == misses
+            cached = misses is not None and getattr(cache, "misses", None) == misses
             steps.append(model_step(resp, (time.perf_counter() - t0) * 1000, cached, self.model))
             model_calls += 1
             messages.append(resp)
@@ -300,8 +300,8 @@ class CaseChat:
     # ------------------------------------------------------------------ assembly
     def _assemble(self, args: dict, seen: set[int], model_calls: int) -> Answer:
         case = self._load()
-        claimed = args.get("evidence_status") if args.get("evidence_status") in ("supported", "partial", "insufficient") \
-            else "partial"
+        raw_status = args.get("evidence_status")
+        claimed: Status = raw_status if raw_status in ("supported", "partial", "insufficient") else "partial"
         kept, dropped = [], 0
         for o in args.get("observations") or []:
             if not isinstance(o, dict) or not str(o.get("text", "")).strip():

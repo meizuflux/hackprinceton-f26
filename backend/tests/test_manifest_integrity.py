@@ -10,6 +10,7 @@ import json
 import sqlite3
 import sys
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,14 +27,14 @@ def _manifest(rows: list[str]) -> str:
     return "evidence_id,path,sha256\n" + "\n".join(rows) + "\n"
 
 
-def _write_zip(path: Path, files: dict[str, bytes | str]) -> Path:
+def _write_zip(path: Path, files: Mapping[str, bytes | str]) -> Path:
     with zipfile.ZipFile(path, "w") as zf:
         for name, data in files.items():
             zf.writestr(name, data)
     return path
 
 
-def _ingest(tmp_path: Path, files: dict[str, bytes | str]) -> tuple[sqlite3.Connection, dict]:
+def _ingest(tmp_path: Path, files: Mapping[str, bytes | str]) -> tuple[sqlite3.Connection, dict]:
     z = _write_zip(tmp_path / "case.zip", files)
     report = ingest_zip(z, tmp_path / "run")
     return sqlite3.connect(tmp_path / "run" / "case.db"), report

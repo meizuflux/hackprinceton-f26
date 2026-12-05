@@ -10,7 +10,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "examples"))
 
 from mapletrace_ingest.pipeline import ingest_zip  # noqa: E402
 from mapletrace_reason import history  # noqa: E402
@@ -22,7 +21,7 @@ CASEDATA_KEYS = {"id", "title", "subtitle", "timeRange", "nodes", "edges", "gaps
 
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
-    from make_sample_case import build
+    from examples.make_sample_case import build
     tmp = tmp_path_factory.mktemp("reason")
     z = build(tmp / "case.zip")
     ingest_zip(z, tmp / "run")
@@ -172,6 +171,20 @@ def test_overrides_and_versions(sample):
     assert s2["version"] == summary["version"] + 1
 
 
+def test_override_history_recovers_after_a_truncated_write(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "overrides.jsonl"
+    first = history.append_override(path, "first", "confirm")
+    with path.open("ab") as file:
+        file.write(b'{"target_key":"invalid", "action":[]}\n{"target_key":"truncated')
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        additions = list(pool.map(lambda i: history.append_override(path, f"item-{i}", "dismiss"), range(12)))
+
+    assert {entry["id"] for entry in history.load_overrides(path)} == {entry["id"] for entry in [first, *additions]}
+
+
 def test_new_evidence_updates_gaps(sample, tmp_path):
     tmp, z, summary, a, _ = sample
     # new evidence: an interview with Marcus Ortiz whose account conflicts with the message records
@@ -237,11 +250,14 @@ def test_llm_claims_and_agent_tools_are_guarded(sample):
     tools = run.build_tools(R, [], created)
     bad = json.loads(tools["record_insight"]("x", [{"text": "made up", "record_ids": [999999]}], "y", [], [], [], [], "high"))
     assert "error" in bad and not created
+    bad_shape = json.loads(tools["record_insight"]("x", ["not an observation"], "y", [], [], [], [], "high"))
+    assert "error" in bad_shape and not created
     rid = next(iter(case.records))
-    ok = json.loads(tools["record_insight"]("Real", [{"text": "a record", "record_ids": [rid]}], "something", [], [], [], [],
+    ok = json.loads(tools["record_insight"]("Real", [{"text": "a record", "record_ids": ["invalid", rid]}], "something", [], [], [], "Uncertain",
                                             "high"))
     assert ok["ok"] and created[0].citations[0]["record_id"] == rid
     assert created[0].data["confidence"] == "medium", "one source cannot be high confidence"
+    assert created[0].data["limitations"][0] == "Uncertain"
     assert json.loads(tools["search_records"]("Vance"))
 
 
@@ -399,8 +415,10 @@ def test_api_llm_mode_demo_and_rejected_upload(tmp_path, monkeypatch):
     assert appmod._llm_config(meta) is None
     cache_dir.mkdir()
     (cache_dir / "abc.jsonl").write_text("")
-    assert appmod._llm_config(meta)["cache_mode"] == "replay"
-    assert appmod._llm_config({**meta, "llm": True}, tmp_path / "case")["cache_mode"] == "record"
+    replay = appmod._llm_config(meta)
+    record = appmod._llm_config({**meta, "llm": True}, tmp_path / "case")
+    assert replay is not None and replay["cache_mode"] == "replay"
+    assert record is not None and record["cache_mode"] == "record"
 
     # a rejected upload leaves no case folder
     r = client.post("/upload", files={"file": ("bad.zip", b"not a zip", "application/zip")})

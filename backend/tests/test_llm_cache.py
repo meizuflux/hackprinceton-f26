@@ -19,6 +19,12 @@ def _model(cache, replies):
     return GenericFakeChatModel(messages=iter([AIMessage(content=r) for r in replies]), cache=cache)
 
 
+def _lookup(cache, prompt: str):
+    served = cache.lookup(prompt, "model")
+    assert served is not None
+    return served
+
+
 def test_record_then_replay(tmp_path):
     path = tmp_path / "abc.jsonl"
     rec = ReplayCache(path, "record")
@@ -92,8 +98,8 @@ def test_malformed_line_is_skipped_but_valid_entries_still_replay(tmp_path):
 
     cache = ReplayCache(path, "replay")
     assert cache.stats()["entries"] == 2 and cache.stats()["corrupt"] == 1
-    assert cache.lookup("first", "model")[0].message.content == "one"
-    assert cache.lookup("second", "model")[0].message.content == "two"
+    assert _lookup(cache, "first")[0].message.content == "one"
+    assert _lookup(cache, "second")[0].message.content == "two"
     with pytest.raises(CacheMiss):
         cache.lookup("lost", "model")  # the truncated response is a strict replay miss, never a silent None
 
@@ -113,8 +119,8 @@ def test_recording_after_a_truncated_tail_keeps_both_entries(tmp_path):
 
     replay = ReplayCache(path, "replay")
     assert replay.stats()["entries"] == 2 and replay.stats()["corrupt"] == 1
-    assert replay.lookup("first", "model")[0].message.content == "one", "the original key still resolves"
-    assert replay.lookup("second", "model")[0].message.content == "two", "the new entry is on its own line"
+    assert _lookup(replay, "first")[0].message.content == "one", "the original key still resolves"
+    assert _lookup(replay, "second")[0].message.content == "two", "the new entry is on its own line"
     assert len(path.read_text(encoding="utf-8").splitlines()) == 3
 
 
@@ -147,7 +153,7 @@ def test_deserialization_uses_an_explicit_allowlist(tmp_path):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         served = ReplayCache(path, "replay").lookup("q", "model")
-    assert served[0].message.content == "a"
+    assert served is not None and served[0].message.content == "a"
     assert not caught
 
     # The committed Kestrel and chat recordings deserialize under the same list.

@@ -11,7 +11,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "examples"))
 
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel  # noqa: E402
 from langchain_core.messages import AIMessage  # noqa: E402
@@ -30,7 +29,7 @@ def _call(name, args, i):
 def api(tmp_path_factory):
     """One analysed sample case behind the API, with the chat cache in a temporary folder."""
     from fastapi.testclient import TestClient
-    from make_sample_case import build
+    from examples.make_sample_case import build
     tmp = tmp_path_factory.mktemp("chat")
     mp = pytest.MonkeyPatch()
     mp.setenv("MAPLETRACE_DATA", str(tmp / "data"))

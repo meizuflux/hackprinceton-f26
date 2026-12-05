@@ -9,7 +9,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "examples"))
 
 from mapletrace_ingest.trace import TraceWriter  # noqa: E402
 
@@ -17,7 +16,7 @@ from mapletrace_ingest.trace import TraceWriter  # noqa: E402
 @pytest.fixture(scope="module")
 def api(tmp_path_factory, monkeypatch_module=None):
     from fastapi.testclient import TestClient
-    from make_sample_case import build
+    from examples.make_sample_case import build
     tmp = tmp_path_factory.mktemp("trace")
     z = build(tmp / "case.zip")
     mp = pytest.MonkeyPatch()

@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from test_api_controls import api, _assert_envelope
-from mapletrace_ingest.intake import ExtractionBudget, IntakeError, Limits, copy_zip_member, extract_zip
+from mapletrace_ingest.intake import ExtractionBudget, IntakeError, Limits, archive_member_path, copy_zip_member, extract_zip
 
 
 @pytest.mark.parametrize("policy,route,status,code", [
@@ -129,6 +129,15 @@ def test_combining_streams_members(api, tmp_path, monkeypatch):
         assert archive.read("first/tiny.txt") == archive.read("second/tiny.txt") == b"hello"
 
 
+def test_archive_member_validation_preserves_regular_paths_and_skips_link_metadata():
+    import stat
+
+    info = zipfile.ZipInfo("folder/notes.txt")
+    assert str(archive_member_path(info)[0]) == "folder/notes.txt"
+    info.external_attr = stat.S_IFLNK << 16
+    assert archive_member_path(info) == (None, "symlink_skipped")
+
+
 def test_chat_recording_is_local_with_exact_committed_fallback(tmp_path, monkeypatch):
     import mapletrace_api.chat as chatmod
     from langchain_core.messages import AIMessage
@@ -144,7 +153,8 @@ def test_chat_recording_is_local_with_exact_committed_fallback(tmp_path, monkeyp
     monkeypatch.setattr(service, "live", lambda: False)
     replay = service.cache("abc")
     assert replay.path == original.path and replay.mode == "replay"
-    assert replay.lookup("prompt", "model")[0].message.content == "recorded"
+    answer = replay.lookup("prompt", "model")
+    assert answer is not None and answer[0].message.content == "recorded"
     monkeypatch.setattr(service, "live", lambda: True)
     local = service.cache("abc")
     assert local.path.parent == service.cache_dir

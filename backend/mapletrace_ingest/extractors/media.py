@@ -107,7 +107,7 @@ def extract_av(ctx, file_id: int, path: Path, kind: str) -> Outcome:
         from hachoir.core import config as hconfig
         from hachoir.metadata import extractMetadata
         from hachoir.parser import createParser
-        hconfig.quiet = True
+        setattr(hconfig, "quiet", True)
         parser = createParser(str(path))
         if parser:
             with parser:
