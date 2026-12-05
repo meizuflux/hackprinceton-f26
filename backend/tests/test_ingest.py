@@ -10,7 +10,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "examples"))
 
 from mapletrace_ingest.__main__ import main as cli  # noqa: E402
 from mapletrace_ingest.classify import classify_table, classify_text  # noqa: E402
@@ -25,24 +24,30 @@ NY = ZoneInfo("America/New_York")
 # ----------------------------------------------------------------- time
 def test_epoch_milliseconds():
     tv = parse_timestamp("1773540000000", NY)
+    assert tv is not None
     assert tv.as_columns()["ts_utc"] == "2026-03-15T02:00:00Z"
     assert "epoch_milliseconds" in tv.flags
 
 
 def test_naive_time_is_localized_and_flagged():
     tv = parse_timestamp("2026-03-14 23:38:10", NY)
+    assert tv is not None
     assert tv.as_columns()["ts_utc"] == "2026-03-15T03:38:10Z"
     assert "tz_assumed" in tv.flags
 
 
 def test_explicit_offset_not_flagged():
     tv = parse_timestamp("2026-03-14T23:49:00-04:00", NY)
+    assert tv is not None
     assert tv.flags == [] and tv.as_columns()["ts_utc"] == "2026-03-15T03:49:00Z"
 
 
 def test_ambiguous_day_month_is_flagged():
-    assert "day_month_ambiguous" in parse_timestamp("03/12/2026 18:02", NY).flags
-    assert "day_month_ambiguous" not in parse_timestamp("03/14/2026 18:02", NY).flags
+    ambiguous = parse_timestamp("03/12/2026 18:02", NY)
+    unambiguous = parse_timestamp("03/14/2026 18:02", NY)
+    assert ambiguous is not None and unambiguous is not None
+    assert "day_month_ambiguous" in ambiguous.flags
+    assert "day_month_ambiguous" not in unambiguous.flags
 
 
 def test_time_of_day_without_date_is_rejected():
@@ -55,6 +60,8 @@ def test_human_times_follow_narrative_and_roll_over_midnight():
     b = r.resolve("Shortly after 11:45 he left.")[0].value
     c = r.resolve("I got there at about 12:05 am.")[0].value
     assert a.as_columns()["ts_utc"] == "2026-03-15T03:30:00Z"
+    assert a.start is not None and a.end is not None
+    assert b.utc is not None and c.utc is not None
     assert (a.end - a.start).total_seconds() == 3600  # "around" -> +/- 30 min
     assert b.utc.astimezone(NY).hour == 23 and "am_pm_inferred_from_sequence" in b.flags
     assert c.utc.astimezone(NY).date() == date(2026, 3, 15) and "date_rolled_overnight" in c.flags
@@ -74,6 +81,21 @@ def test_table_classification():
     assert classify_table(p, ["Name", "Phone", "Email"], [{}]).evidence_type == "contacts"
     assert classify_table(p, ["sample_id", "locus", "allele_1", "allele_2"], [{}]).evidence_type == "dna"
     assert classify_table(p, ["Sample", "D8S1179", "D21S11", "TH01", "FGA"], [{}]).evidence_type == "dna"
+
+
+def test_generic_table_summaries_exclude_protected_values():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from mapletrace_ingest.extractors.tabular import extract_table
+
+    ctx = Mock()
+    ctx.file_owner_hint.return_value = None
+    rows = [{"nationality": "example-value", "reader": "east entry", "result": "granted"}]
+    outcome = extract_table(ctx, 1, "records", {"rows": rows, "data_format": "csv"},
+                            SimpleNamespace(column_map={}))
+    assert outcome.status == "parsed"
+    assert ctx.add_record.call_args.kwargs["content"] == "reader=east entry; result=granted"
+    assert ctx.add_record.call_args.kwargs["attributes"]["nationality"] == "example-value"
 
 
 def test_text_classification():
@@ -103,7 +125,7 @@ def test_zip_slip_and_absolute_paths_are_skipped(tmp_path):
 # --------------------------------------------------------- end to end
 @pytest.fixture(scope="module")
 def demo_run(tmp_path_factory):
-    from make_sample_case import build
+    from examples.make_sample_case import build
     tmp = tmp_path_factory.mktemp("case")
     z = build(tmp / "case.zip")
     out = tmp / "run"
@@ -182,3 +204,14 @@ def test_verify_audit_chain_rejects_a_partial_schema_even_when_empty():
     with pytest.raises(sqlite3.OperationalError):
         verify_audit_chain(con)
     con.close()
+
+
+def test_verify_audit_chain_rejects_an_empty_log():
+    from mapletrace_ingest.db import init_db
+
+    con = sqlite3.connect(":memory:")
+    try:
+        init_db(con)
+        assert verify_audit_chain(con) == (False, "audit log is empty")
+    finally:
+        con.close()

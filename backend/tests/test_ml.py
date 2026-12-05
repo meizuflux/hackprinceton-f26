@@ -5,12 +5,12 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "examples"))
 
 from mapletrace_ingest.pipeline import ingest_zip  # noqa: E402
 from mapletrace_reason import ml  # noqa: E402
@@ -103,7 +103,7 @@ class _StubCase:
 
 def _identity(names, links=()):
     case = _StubCase(names, links)
-    return case, ml.identity_clusters(SimpleNamespace(case=case))
+    return case, ml.identity_clusters(cast(Context, SimpleNamespace(case=case)))
 
 
 def test_identity_pairs_name_variants_but_not_different_people():
@@ -134,7 +134,7 @@ def _without_signals(analysis: dict) -> dict:
 
 
 def test_ml_stage_does_not_change_other_results(tmp_path, monkeypatch):
-    from make_sample_case import build
+    from examples.make_sample_case import build
     z = build(tmp_path / "case.zip")
     ingest_zip(z, tmp_path / "run")
     s_on = analyze(tmp_path / "run", out_root=tmp_path / "on")

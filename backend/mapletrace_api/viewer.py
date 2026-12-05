@@ -14,6 +14,7 @@ import io
 import json
 import re
 import sqlite3
+from itertools import islice
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -138,10 +139,6 @@ def _window(total: int, anchor: Optional[int], offset: Optional[int], limit: int
     if anchor is not None:
         return max(0, min(anchor - limit // 4, max(total - limit, 0)))
     return 0
-
-
-def _read_text(path: Path) -> Optional[str]:
-    return decode_text_file(path)[0] if path.stat().st_size <= MAX_TEXT_BYTES else None
 
 
 def _stream_lines(path: Path) -> Iterable[str]:
@@ -403,6 +400,12 @@ def build_view(con: sqlite3.Connection, ingest_dir: Path, file_row: sqlite3.Row,
         mapper = _table_mapper
         return _table_view(out, path, mapper(primary), mapper(shared), offset, limit)
 
+    if kind != "document" and path.stat().st_size > MAX_TEXT_BYTES:
+        if kind == "json":
+            notes.append("Too large to pretty-print; showing its lines as stored.")
+            out["kind"] = "text"
+        return _stream_text_view(out, path, primary, shared, offset, limit)
+
     items, mapper, unit = _items_and_mapper(out, path, fmt, data_format)
     return _lines_out(out, items, mapper(primary), mapper(shared), offset, limit, unit)
 
@@ -466,19 +469,7 @@ def _items_and_mapper(out: dict, path: Path, fmt: str, data_format: Optional[str
             notes.append("Too large to pretty-print; showing its lines as stored.")
         out["kind"] = "text"
 
-    text = _read_text(path)
-    if text is None:  # streamed: exact line positions only
-        notes.append("Large file: lines are read as UTF-8 and positions inside lines are not highlighted.")
-        lines = list(_stream_lines(path))
-
-        def line_map(locs):
-            ranges = Ranges()
-            for loc in locs:
-                if isinstance(loc.get("line"), int) and 1 <= loc["line"] <= len(lines):
-                    ranges.add(loc["line"] - 1)
-            return ranges
-        return [(None, l) for l in lines], line_map, "line"
-
+    text = decode_text_file(path)[0]
     lines = _split_lines(text)
 
     def text_map(locs):
@@ -502,6 +493,33 @@ def _table_mapper(locs: list[dict]) -> Ranges:
     for r in sorted({loc["row"] for loc in locs if isinstance(loc.get("row"), int) and loc["row"] >= 2}):
         ranges.add(r - 2)
     return ranges
+
+
+def _stream_text_view(out: dict, path: Path, primary: list[dict], shared: list[dict],
+                      offset: int | None, limit: int) -> dict:
+    out["notes"].append("Large file: lines are read as UTF-8 and positions inside lines are not highlighted.")
+    total = sum(1 for _ in _stream_lines(path))
+
+    def line_ranges(locators: list[dict]) -> Ranges:
+        ranges = Ranges()
+        for loc in locators:
+            line = loc.get("line")
+            if isinstance(line, int) and 1 <= line <= total:
+                ranges.add(line - 1)
+        return ranges
+
+    ranges = line_ranges(primary)
+    start = _window(total, ranges.anchor(), offset, limit)
+    window = []
+    for number, line in enumerate(islice(_stream_lines(path), start, start + limit), start + 1):
+        text, truncated = _cap(line)
+        item: dict = {"n": number, "text": text}
+        if truncated:
+            item["truncated"] = True
+        window.append(item)
+    out["lines"] = {"unit": "line", "total": total, "offset": start, "limit": limit, "items": window}
+    _finish_target(out, ranges, line_ranges(shared))
+    return out
 
 
 def _finish_target(out: dict, ranges: Ranges, shared: Ranges) -> None:

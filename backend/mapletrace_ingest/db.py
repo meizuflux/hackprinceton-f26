@@ -229,4 +229,6 @@ def verify_audit_chain(conn: sqlite3.Connection, start: str = GENESIS_HASH) -> t
             return False, f"entry {row['seq']} was modified (hash mismatch)"
         prev = row["entry_hash"]
         count += 1
+    if count == 0:
+        return False, "audit log is empty"
     return True, f"{count} audit entries verified; head {prev[:16]}…"

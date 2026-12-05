@@ -65,6 +65,15 @@ def _is_symlink(info: zipfile.ZipInfo) -> bool:
     return stat.S_ISLNK(info.external_attr >> 16)
 
 
+def archive_member_path(info: zipfile.ZipInfo) -> tuple[PurePosixPath | None, str | None]:
+    relpath = _safe_relpath(info.filename)
+    if relpath is None:
+        return None, "unsafe_path_skipped"
+    if _is_symlink(info):
+        return None, "symlink_skipped"
+    return relpath, None
+
+
 def make_read_only(path: Path) -> None:
     try:
         os.chmod(path, stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
@@ -126,12 +135,9 @@ def extract_zip(zip_path: Path, dest: Path, limits: Limits, warn,
             for info in infos:
                 budget.reserve(info)
             for info in infos:
-                rel = _safe_relpath(info.filename)
+                rel, reason = archive_member_path(info)
                 if rel is None:
-                    warn("unsafe_path_skipped", {"member": info.filename})
-                    continue
-                if _is_symlink(info):
-                    warn("symlink_skipped", {"member": info.filename})
+                    warn(reason, {"member": info.filename})
                     continue
                 target = dest / Path(*rel.parts)
                 if target.exists():
