@@ -16,3 +16,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     </ErrorBoundary>
   </React.StrictMode>,
 );
+
+const fonts = document.getElementById("mapletrace-fonts");
+if (fonts instanceof HTMLLinkElement) fonts.rel = "stylesheet";

@@ -94,12 +94,22 @@ export function ProjectManager({
             </p>
           </div>
           {UPLOADS_ENABLED ? (
-            <button
-              className="button button-primary"
-              onClick={() => navigate("/projects/new")}
-            >
-              <Plus size={17} aria-hidden="true" /> New project
-            </button>
+            <div className="project-new-off">
+              <button
+                className="button button-primary"
+                aria-describedby={
+                  persistent ? undefined : "project-upload-note"
+                }
+                onClick={() => navigate("/projects/new")}
+              >
+                <Plus size={17} aria-hidden="true" /> New project
+              </button>
+              {!persistent && (
+                <span id="project-upload-note">
+                  In mock mode, ZIP contents are never read.
+                </span>
+              )}
+            </div>
           ) : (
             <div className="project-new-off">
               <button
@@ -221,7 +231,7 @@ export function ProjectManager({
                 ? "Open the fictional Kestrel case to explore a finished analysis."
                 : persistent
                   ? "Select New project to upload a ZIP of case evidence."
-                  : "Select New project to choose a ZIP, or open the fictional case below."}
+                  : "Select New project to simulate opening a case ZIP."}
             </p>
             {!UPLOADS_ENABLED && persistent && (
               <button

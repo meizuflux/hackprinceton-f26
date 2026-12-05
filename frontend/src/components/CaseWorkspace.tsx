@@ -161,7 +161,13 @@ export function CaseWorkspace({
       mutationObserver = new MutationObserver(() => {
         attachObserver();
       });
-      mutationObserver.observe(root, { childList: true, subtree: true });
+      const container =
+        view === "board" ? root.querySelector(".case-board-panel") : root;
+      if (container)
+        mutationObserver.observe(container, {
+          childList: true,
+          subtree: view === "board",
+        });
     }
 
     window.addEventListener("resize", updateClearance);
@@ -219,6 +225,7 @@ export function CaseWorkspace({
         onKeyDown={(event) => {
           if (event.key === "Escape" && toolbarExpanded) {
             event.preventDefault();
+            event.stopPropagation();
             setToolbarExpanded(false);
             toolbarToggle.current?.focus();
           }
