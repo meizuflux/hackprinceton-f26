@@ -16,7 +16,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "examples"))
 
 
 @pytest.fixture()
@@ -52,7 +51,7 @@ def read_only_api(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="module")
 def sample_zip(tmp_path_factory):
-    from make_sample_case import build
+    from examples.make_sample_case import build
     return build(tmp_path_factory.mktemp("api-controls") / "case.zip")
 
 

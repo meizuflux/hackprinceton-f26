@@ -144,7 +144,8 @@ def test_chat_recording_is_local_with_exact_committed_fallback(tmp_path, monkeyp
     monkeypatch.setattr(service, "live", lambda: False)
     replay = service.cache("abc")
     assert replay.path == original.path and replay.mode == "replay"
-    assert replay.lookup("prompt", "model")[0].message.content == "recorded"
+    answer = replay.lookup("prompt", "model")
+    assert answer is not None and answer[0].message.content == "recorded"
     monkeypatch.setattr(service, "live", lambda: True)
     local = service.cache("abc")
     assert local.path.parent == service.cache_dir
