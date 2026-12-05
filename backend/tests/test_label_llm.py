@@ -97,8 +97,10 @@ def test_rules_labels_change_nothing_else(run_dir, plain, tmp_path, monkeypatch)
 
 def test_directory_and_helpers(run_dir):
     d = labels.Directory(Case(run_dir))
-    assert d.find("CAM-E-P2-02").room == "Garage P2"
-    assert d.find("p2 garage elevator lobby door").id == "E-P2-ELEV"
+    camera = d.find("CAM-E-P2-02")
+    assert camera is not None and camera.room == "Garage P2"
+    lobby_door = d.find("p2 garage elevator lobby door")
+    assert lobby_door is not None and lobby_door.id == "E-P2-ELEV"
     assert d.find("Lobby") is None, "rooms are not entries"
     assert labels.person_name("CHEN, ANDREW") == "Andrew Chen"
     assert labels.person_name("DELGADO, RAY (AEGIS)") == "Ray Delgado (Aegis)"
@@ -136,6 +138,7 @@ def test_record_replay_and_silent_skip(run_dir, plain, tmp_path, monkeypatch):
     client = FakeLabeler()
     b1 = fresh()
     s1 = label_llm.run(case, b1, {"label_mode": "record", "label_client": client, "label_cache_dir": str(tmp_path)})
+    assert s1 is not None
     assert s1["recorded"] == len(client.prompts) > 0 and s1["skipped"] == 0 and s1["model"] == "claude-haiku-5-5"
     llm_nodes = [n for n in b1["nodes"] if n.get("labelOrigin") == "llm"]
     assert len(llm_nodes) == s1["labelled"] == len(client.prompts)
@@ -152,6 +155,7 @@ def test_record_replay_and_silent_skip(run_dir, plain, tmp_path, monkeypatch):
 
     b2 = fresh()
     s2 = label_llm.run(case, b2, {"label_cache_dir": str(tmp_path)})
+    assert s2 is not None
     assert b2 == b1 and s2["misses"] == 0 and s2["recorded"] == 0 and s2["mode"] == "replay"
 
 

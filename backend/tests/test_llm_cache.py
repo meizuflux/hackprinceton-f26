@@ -3,13 +3,14 @@
 import json
 import warnings
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 pytest.importorskip("langchain_core")
 
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel  # noqa: E402
-from langchain_core.load import loads  # noqa: E402
+from langchain_core.load import Serializable, loads  # noqa: E402
 from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 
 from mapletrace_reason.llm_cache import CACHE_DIR, REPLAY_CLASSES, CacheMiss, ReplayCache, request_key  # noqa: E402
@@ -17,6 +18,12 @@ from mapletrace_reason.llm_cache import CACHE_DIR, REPLAY_CLASSES, CacheMiss, Re
 
 def _model(cache, replies):
     return GenericFakeChatModel(messages=iter([AIMessage(content=r) for r in replies]), cache=cache)
+
+
+def _lookup(cache, prompt: str):
+    served = cache.lookup(prompt, "model")
+    assert served is not None
+    return served
 
 
 def test_record_then_replay(tmp_path):
@@ -92,8 +99,8 @@ def test_malformed_line_is_skipped_but_valid_entries_still_replay(tmp_path):
 
     cache = ReplayCache(path, "replay")
     assert cache.stats()["entries"] == 2 and cache.stats()["corrupt"] == 1
-    assert cache.lookup("first", "model")[0].message.content == "one"
-    assert cache.lookup("second", "model")[0].message.content == "two"
+    assert _lookup(cache, "first")[0].message.content == "one"
+    assert _lookup(cache, "second")[0].message.content == "two"
     with pytest.raises(CacheMiss):
         cache.lookup("lost", "model")  # the truncated response is a strict replay miss, never a silent None
 
@@ -113,8 +120,8 @@ def test_recording_after_a_truncated_tail_keeps_both_entries(tmp_path):
 
     replay = ReplayCache(path, "replay")
     assert replay.stats()["entries"] == 2 and replay.stats()["corrupt"] == 1
-    assert replay.lookup("first", "model")[0].message.content == "one", "the original key still resolves"
-    assert replay.lookup("second", "model")[0].message.content == "two", "the new entry is on its own line"
+    assert _lookup(replay, "first")[0].message.content == "one", "the original key still resolves"
+    assert _lookup(replay, "second")[0].message.content == "two", "the new entry is on its own line"
     assert len(path.read_text(encoding="utf-8").splitlines()) == 3
 
 
@@ -147,7 +154,7 @@ def test_deserialization_uses_an_explicit_allowlist(tmp_path):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         served = ReplayCache(path, "replay").lookup("q", "model")
-    assert served[0].message.content == "a"
+    assert served is not None and served[0].message.content == "a"
     assert not caught
 
     # The committed Kestrel and chat recordings deserialize under the same list.
@@ -155,6 +162,7 @@ def test_deserialization_uses_an_explicit_allowlist(tmp_path):
     for cache_file in sorted(CACHE_DIR.glob("*.jsonl")):
         for line in cache_file.read_text(encoding="utf-8").splitlines():
             if line.strip() and "generations" in (row := json.loads(line)):
-                loads(row["generations"], allowed_objects=REPLAY_CLASSES)
+                loads(row["generations"],
+                      allowed_objects=cast(tuple[type[Serializable], ...], REPLAY_CLASSES))
                 entries += 1
     assert entries >= 60, "the analysis and chat recordings should be exercised"

@@ -139,6 +139,7 @@ def test_health_and_chat_status_expose_models_without_keys(clean_env, tmp_path):
         assert "sk-secret-test" not in str(h)
         assert chat_api.ChatService.live() is True
         cfg = appmod._llm_config({"analysis_mode": "live", "uploads": [{"sha256": "x"}]}, Path("/tmp/case"))
+        assert cfg is not None
         assert cfg["model"] == "google_genai:gemini-3-pro" and cfg["vision_model"] == "google_genai:gemini-3-pro"
         r = client.post("/upload", data={"analysis_mode": "live"}, files={"file": ("a.zip", b"PK", "application/zip")})
         assert r.status_code == 400 and r.json()["error"]["code"] == "needs_api_key"
