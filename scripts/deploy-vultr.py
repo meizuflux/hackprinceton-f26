@@ -29,7 +29,6 @@ DEFAULT_DOMAIN = "mapletrace.work"
 BACKEND_ENV_KEYS = ("ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "MAPLETRACE_LLM_MODEL", "MAPLETRACE_INVESTIGATOR_MODEL",
                     "MAPLETRACE_CHAT_MODEL", "MAPLETRACE_VISION_MODEL", "MAPLETRACE_LABELS_MODEL", "MAPLETRACE_CORS",
                     "MAPLETRACE_READ_ONLY", "MAPLETRACE_ALLOW_UPLOADS", "MAPLETRACE_ALLOW_LIVE",
-                    "MAPLETRACE_API_TOKEN", "MAPLETRACE_MAX_UPLOAD_MB",
                     "MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN",
                     "MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN", "MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN")
 ENV_KEYS = {"VULTR_API_KEY", *BACKEND_ENV_KEYS}
@@ -128,11 +127,7 @@ def load_env_file(path, *, required=False):
 
 
 def env_content(domain):
-    max_upload = os.environ.get("MAPLETRACE_MAX_UPLOAD_MB") or "100"
-    if not max_upload.isascii() or not max_upload.isdecimal() or int(max_upload) < 1:
-        raise ValueError("MAPLETRACE_MAX_UPLOAD_MB must be a positive integer")
-    lines = [f"MAPLETRACE_DOMAIN='{domain}'",
-             f"MAPLETRACE_PROXY_MAX_BODY='{int(max_upload) + 5}MiB'"]
+    lines = [f"MAPLETRACE_DOMAIN='{domain}'"]
     for name in BACKEND_ENV_KEYS:
         value = os.environ.get(name, "")
         if "\n" in value or "\r" in value:
@@ -140,55 +135,6 @@ def env_content(domain):
         # Compose dotenv supports single-quoted values without interpolation.
         lines.append(f"{name}='{value.replace(chr(39), chr(92) + chr(39))}'")
     return ("\n".join(lines) + "\n").encode()
-
-
-def https_health_script(domain):
-    return f'''i=0
-until curl -fsS --max-time 10 --resolve {domain}:443:127.0.0.1 https://{domain}/health >/dev/null &&
-      curl -fsS --max-time 10 --resolve {domain}:443:127.0.0.1 https://{domain}/api/health >/dev/null; do
-  i=$((i+1))
-  if [ "$i" -ge 60 ]; then
-    echo "HTTPS health checks failed; check DNS, firewall and Caddy logs, then retry this instance." >&2
-    exit 1
-  fi
-  sleep 5
-done
-'''
-
-
-def warm_demo_script(domain):
-    route = f"https://{domain}/api"
-    curl = f"curl -fsS --max-time 10 --resolve {domain}:443:127.0.0.1"
-    return f'''{curl} -X POST {route}/demo >/dev/null
-i=0
-until {curl} {route}/cases/kestrel-demo >/dev/null; do
-  i=$((i+1))
-  if [ "$i" -ge 60 ]; then
-    echo "The Kestrel case did not become ready after installing the demo." >&2
-    exit 1
-  fi
-  sleep 5
-done
-'''
-
-
-def prune_script():
-    return f'''set -eu
-exec 9>/run/lock/mapletrace.lock
-flock -x 9
-cd {REMOTE}/releases
-active=$(readlink -f {REMOTE}/current)
-# Keep at least the newest three dated releases and the current target.
-find . -mindepth 1 -maxdepth 1 -type d -mtime +7 -printf '%T@ %f\\n' |
-  sort -nr | tail -n +4 | while read -r timestamp revision; do
-    case "$revision" in *[!0-9a-f]*|'') continue ;; esac
-    [ "${{#revision}}" -eq 40 ] || continue
-    [ "{REMOTE}/releases/$revision" != "$active" ] || continue
-    rm -rf -- "./$revision"
-  done
-docker image prune -f --filter until=168h
-docker builder prune -f --filter until=168h
-'''
 
 
 def run(args, **kwargs):
@@ -369,10 +315,6 @@ def deploy(args):
     if not os.environ.get("VULTR_API_KEY"):
         raise ValueError("Set VULTR_API_KEY in your environment")
     state = DeploymentState(args.state_file)
-    domain = args.domain or state.data.get("domain") or DEFAULT_DOMAIN
-    if not valid_domain(domain):
-        raise ValueError("Invalid domain in deployment state")
-    config = env_content(domain)
     for name in ("instance_id", "volume_id", "firewall_group_id", "object_storage_id", "ssh_key_id"):
         supplied = getattr(args, name)
         recorded = state.data.get(name)
@@ -403,6 +345,9 @@ def deploy(args):
         print(f"Created billable Vultr instance {instance_id}.", flush=True)
     state.set(instance_id=instance_id, firewall_group_id=firewall_id)
     host = wait_instance(instance_id, args.timeout)
+    domain = args.domain or state.data.get("domain") or DEFAULT_DOMAIN
+    if not valid_domain(domain):
+        raise ValueError("Invalid domain in deployment state")
     state.set(domain=domain)
     print(f"Public IPv4: {host}\nDNS: point the A record for {domain} to {host}.", flush=True)
     if args.instance_id:
@@ -413,6 +358,7 @@ def deploy(args):
     state.set(volume_id=volume_id)
     print(f"Using block storage {volume_id} for case data.", flush=True)
     bucket, backup = prepare_object_storage(args, state)
+    config = env_content(domain)
     print(f"Instance {instance_id} is active at {host}; using https://{domain}/.", flush=True)
     ssh = ssh_base(args, host)
     deadline = time.monotonic() + args.timeout
@@ -466,7 +412,16 @@ fi
 cd {shlex.quote(release)}
 docker compose --project-name mapletrace --env-file {REMOTE}/.env -f scripts/compose.vultr.yaml up -d --build --remove-orphans --wait --wait-timeout 300
 # Caddy obtains a certificate asynchronously after the public DNS record resolves.
-{https_health_script(domain)}
+i=0
+until curl -fsS --max-time 10 --resolve {domain}:443:127.0.0.1 https://{domain}/health >/dev/null && \
+      curl -fsS --max-time 10 --resolve {domain}:443:127.0.0.1 https://{domain}/api/health >/dev/null; do
+  i=$((i+1))
+  if [ "$i" -ge 60 ]; then
+    echo "HTTPS health checks failed; check DNS, firewall and Caddy logs, then retry this instance." >&2
+    exit 1
+  fi
+  sleep 5
+done
 ln -sfn {shlex.quote(release)} {REMOTE}/current
 install -m 0644 scripts/mapletrace-backup.service /etc/systemd/system/mapletrace-backup.service
 install -m 0644 scripts/mapletrace-backup.timer /etc/systemd/system/mapletrace-backup.timer
@@ -476,9 +431,7 @@ systemctl enable --now mapletrace-backup.timer
     run(ssh + ["sh -s"], input=remote_command.encode())
     # Run one backup now so missing bucket permissions or credentials fail deployment.
     run(ssh + ["systemctl start mapletrace-backup.service"])
-    run(ssh + ["sh -s"], input=("set -eu\n" + https_health_script(domain) + warm_demo_script(domain)).encode())
     run(ssh + ["/usr/bin/python3 /opt/mapletrace/current/scripts/configure-vultr-lifecycle.py"])
-    run(ssh + ["sh -s"], input=prune_script().encode())
     print(f"Deployed {revision} to https://{domain}/ (instance {instance_id}).", flush=True)
 
 
@@ -492,8 +445,7 @@ def parser():
     p.add_argument("--ssh-key-id", help="existing Vultr SSH key ID for a new instance")
     firewall = p.add_mutually_exclusive_group()
     firewall.add_argument("--firewall-group-id", help="existing configured Vultr firewall group ID")
-    firewall.add_argument("--ssh-cidr", default="0.0.0.0/0",
-                          help="IPv4 source CIDR for SSH. Use your public IPv4 with /32 when possible.")
+    firewall.add_argument("--ssh-cidr", default="0.0.0.0/0", help="IPv4 SSH source CIDR for a new firewall group")
     p.add_argument("--object-storage-id", help="reuse an existing Vultr Object Storage subscription")
     p.add_argument("--backup-bucket", help="reuse or create this private bucket in the subscription")
     p.add_argument("--label", default="mapletrace")
@@ -524,17 +476,12 @@ def main():
     args = parser().parse_args()
     if args.domain and not valid_domain(args.domain):
         parser().error("--domain must be a public DNS hostname (no URL, wildcard, IP address, or localhost)")
-    if args.ssh_cidr and not args.firewall_group_id:
+    if args.ssh_cidr:
         try:
-            ssh_network = ipaddress.ip_network(args.ssh_cidr)
-            if ssh_network.version != 4:
+            if ipaddress.ip_network(args.ssh_cidr, strict=False).version != 4:
                 raise ValueError("IPv4 required")
-            args.ssh_cidr = str(ssh_network)
         except ValueError:
             parser().error("--ssh-cidr must be an IPv4 CIDR (deployment connects over IPv4)")
-        if ssh_network.prefixlen == 0:
-            print("Warning: --ssh-cidr 0.0.0.0/0 allows SSH from all IPv4 addresses. Use a narrower CIDR when possible.",
-                  file=sys.stderr)
     if args.backup_bucket and (not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", args.backup_bucket) or ".." in args.backup_bucket):
         parser().error("--backup-bucket must be a valid bucket name")
     if args.volume_size_gb is not None and args.volume_size_gb <= 0:

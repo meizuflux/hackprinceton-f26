@@ -53,16 +53,6 @@ class DeployTests(unittest.TestCase):
         for domain in ('localhost', '127.0.0.1', 'https://example.com', '*.example.com', 'x.example.com\nmalicious'):
             self.assertFalse(deploy.valid_domain(domain))
 
-    def test_upload_limit_leaves_multipart_headroom_in_proxy(self):
-        with patch.dict('os.environ', {'MAPLETRACE_MAX_UPLOAD_MB': '120', 'MAPLETRACE_API_TOKEN': 'test-token'}, clear=True):
-            config = deploy.env_content('maple.example.org')
-        self.assertIn(b"MAPLETRACE_MAX_UPLOAD_MB='120'", config)
-        self.assertIn(b"MAPLETRACE_PROXY_MAX_BODY='125MiB'", config)
-        self.assertIn(b"MAPLETRACE_API_TOKEN='test-token'", config)
-        with patch.dict('os.environ', {'MAPLETRACE_MAX_UPLOAD_MB': '-1'}, clear=True):
-            with self.assertRaisesRegex(ValueError, 'positive integer'):
-                deploy.env_content('maple.example.org')
-
     def test_wait_ignores_unspecified_address(self):
         responses = [{'instance': {'main_ip': '0.0.0.0', 'status': 'active'}},
                      {'instance': {'main_ip': '192.0.2.1', 'status': 'active'}}]
@@ -183,11 +173,6 @@ class DeployTests(unittest.TestCase):
                 self.assertIn('PasswordAuthentication no', cloud_init)
                 self.assertIn('KbdInteractiveAuthentication no', cloud_init)
                 self.assertTrue(any('mapletrace.work' in str(call) for call in run.call_args_list))
-                backup_index = next(i for i, call in enumerate(run.call_args_list)
-                                    if call.args[0][-1] == 'systemctl start mapletrace-backup.service')
-                readiness = run.call_args_list[backup_index + 1].kwargs['input']
-                self.assertLess(readiness.index(b'/api/health'), readiness.index(b'-X POST'))
-                self.assertIn(b'/api/cases/kestrel-demo', readiness)
 
     def test_retry_marks_previously_created_volume_for_safe_initialization(self):
         args = deploy.parser().parse_args(['--volume-id', 'block-1'])
