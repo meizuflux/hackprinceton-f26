@@ -13,8 +13,10 @@ import hashlib
 import json
 import re
 import shutil
+import sqlite3
 import traceback
 from collections import deque
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -32,6 +34,7 @@ from .extractors import media as media_x
 from .extractors import tabular as tab_x
 from .intake import ExtractionBudget, IntakeError, Limits, extract_zip, hash_file, make_read_only, sniff_format
 from .timeparse import TimeValue
+from .trace import TraceWriter
 
 MANIFEST_NAMES = {"case_manifest.json", "manifest.json", "evidence_manifest.json"}
 MANIFEST_CSV_NAMES = {"manifest.csv", "evidence_manifest.csv"}
@@ -78,10 +81,13 @@ class IngestOptions:
     case_name: str | None = None
     limits: Limits = field(default_factory=Limits)
     overwrite: bool = False
-    trace: object | None = None   # optional trace.TraceWriter: presentation telemetry, never part of the evidence
+    trace: TraceWriter | None = None
 
 
 class Ingestor:
+    conn: sqlite3.Connection
+    audit: AuditLog
+
     def __init__(self, out_dir: Path, options: IngestOptions):
         self.out = Path(out_dir)
         self.opts = options
@@ -92,10 +98,8 @@ class Ingestor:
             raise ValueError(f"unknown time zone {options.timezone!r}") from exc
         self.dayfirst = options.dayfirst
         self.default_cc = options.default_country_code
-        self.conn = None
-        self.audit: AuditLog | None = None
         self.queue: deque[int] = deque()
-        self._owner_hints: dict[int, tuple[str, str]] = {}
+        self._owner_hints: dict[int, tuple[str | None, str]] = {}
         self._file_cache: dict[int, dict] = {}
         self._entity_cache: dict[tuple[str, str], int] = {}
         self.manifest: dict = {}
@@ -117,10 +121,19 @@ class Ingestor:
                 raise FileExistsError(f"{self.out} is not empty (use --overwrite to replace it)")
             _rmtree_readonly(self.out)
         (self.out / "evidence").mkdir(parents=True, exist_ok=True)
-        self.conn = connect(self.out / "case.db")
-        init_db(self.conn)
-        self.audit = AuditLog(self.conn)
+        with closing(connect(self.out / "case.db")) as conn:
+            self.conn = conn
+            init_db(conn)
+            self.audit = AuditLog(conn)
+            report, info = self._ingest(zip_path)
+            head = self.audit.head
+        db_sha, _ = hash_file(self.out / "case.db")
+        run_manifest = {"case": info, "database": "case.db", "database_sha256": db_sha, "audit_head_hash": head,
+                        "report": "ingest_report.json", "summary": "ingest_summary.md"}
+        (self.out / "run_manifest.json").write_text(json.dumps(run_manifest, indent=2), encoding="utf-8")
+        return report
 
+    def _ingest(self, zip_path: Path) -> tuple[dict, dict]:
         zip_sha, zip_md5 = hash_file(zip_path)
         info = {"case_name": self.opts.case_name or zip_path.stem, "source_archive": zip_path.name,
                 "source_archive_sha256": zip_sha, "source_archive_md5": zip_md5,
@@ -129,9 +142,10 @@ class Ingestor:
                 "dayfirst_dates": str(self.dayfirst), "default_country_code": self.default_cc}
         self.conn.executemany("INSERT OR REPLACE INTO case_info(key, value) VALUES (?,?)", list(info.items()))
         if self.trace:
-            self.trace.emit("ingest", "run_started", **{"mode": "replay", "llm": False, "model": None,
+            fields: dict = {"mode": "replay", "llm": False, "model": None,
                             "archive": {"filename": zip_path.name, "sha256": zip_sha, "bytes": info["source_archive_bytes"]},
-                            **self.trace.context})
+                            **self.trace.context}
+            self.trace.emit("ingest", "run_started", **fields)
             self.trace.phase("ingest", "Hashing evidence")
         self.audit.write("intake", "archive_received", {k: info[k] for k in ("source_archive", "source_archive_sha256", "source_archive_bytes")})
 
@@ -173,13 +187,7 @@ class Ingestor:
         self.audit.write("report", "coverage_report_written", {"records": report["totals"]["records"],
                                                                 "files": report["totals"]["files"]})
         self.conn.commit()
-        head = self.audit.head
-        self.conn.close()
-        db_sha, _ = hash_file(self.out / "case.db")
-        run_manifest = {"case": info, "database": "case.db", "database_sha256": db_sha, "audit_head_hash": head,
-                        "report": "ingest_report.json", "summary": "ingest_summary.md"}
-        (self.out / "run_manifest.json").write_text(json.dumps(run_manifest, indent=2), encoding="utf-8")
-        return report
+        return report, info
 
     # ------------------------------------------------------------ files
     def _register_file(self, parent, origin, original_path, stored_path, size, sha, md5, mtime, depth) -> int:
@@ -189,6 +197,7 @@ class Ingestor:
             "container_mtime, extension) VALUES (?,?,?,?,?,?,?,?,?)",
             (parent, origin, original_path, rel, size, sha, md5, mtime, Path(original_path).suffix.lower() or None))
         fid = cur.lastrowid
+        assert fid is not None
         self._file_cache[fid] = {"original_path": original_path, "path": stored_path, "mtime": mtime, "depth": depth}
         self.audit.write("intake", "file_registered", {"original_path": original_path, "sha256": sha, "size": size,
                                                        "origin": origin, "parent_file_id": parent}, fid)
@@ -203,11 +212,13 @@ class Ingestor:
         return (row[0] if row else None) or f"FILE-{fid}"
 
     def _trace_hashed(self, fid: int) -> None:
+        assert self.trace is not None
         row = self.conn.execute("SELECT original_path, sha256, size_bytes FROM evidence_files WHERE file_id=?", (fid,)).fetchone()
         self.trace.emit("ingest", "file_hashed", evidenceId=self._evidence_id(fid), filename=row[0], sha256=row[1],
                         bytes=row[2], manifestMatch=self._manifest_match.get(fid))
 
     def _trace_parsed(self, fid: int) -> None:
+        assert self.trace is not None
         row = self.conn.execute("SELECT original_path, sniffed_format, parse_status, record_count FROM evidence_files "
                                 "WHERE file_id=?", (fid,)).fetchone()
         types = {t: n for t, n in self.conn.execute("SELECT record_type, COUNT(*) FROM records WHERE file_id=? "
@@ -221,6 +232,8 @@ class Ingestor:
             self.audit.write("intake", "max_depth_reached", {"name": name}, parent_id)
             return None
         safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name) or "unnamed"
+        if safe in (".", ".."):
+            safe = "unnamed"
         dest = self.out / "evidence" / "_derived" / str(parent_id) / safe
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
@@ -602,6 +615,7 @@ class Ingestor:
              None if target is None else str(target), lat, lon, content,
              canonical_json(attributes or {}), canonical_json(locator), sha, reliability))
         rid = cur.lastrowid
+        assert rid is not None
         for spec, role in entities:
             for etype, val, disp in self._entity_specs(fid, spec):
                 self.conn.execute("INSERT OR IGNORE INTO record_entities(record_id, entity_id, role) VALUES (?,?,?)",
@@ -611,7 +625,7 @@ class Ingestor:
                 for part in split_people_field(spec):
                     name, addr = parse_named_address(part)
                     k = person_key(name) if name and looks_like_person(name) else None
-                    if k and addr:
+                    if k and name and addr:
                         pid = self.entity_id("person", k, name)
                         self.conn.execute("INSERT OR IGNORE INTO record_entities(record_id, entity_id, role) VALUES (?,?,?)",
                                           (rid, pid, role))
@@ -656,8 +670,8 @@ class Ingestor:
 
     def link_identifiers(self, rid: int, name: str, addr: str, rule: str) -> None:
         k = person_key(name) if looks_like_person(name) else None  # "Cabinet Inventory <...>" is not a person
-        if k and normalize_email(addr):
-            self._link(self.entity_id("person", k, name), self.entity_id("email", normalize_email(addr), addr), rule, rid, 0.9)
+        if k and (email := normalize_email(addr)):
+            self._link(self.entity_id("person", k, name), self.entity_id("email", email, addr), rule, rid, 0.9)
 
     # ------------------------------------------------------------ post passes
     def _resolve_entities(self) -> None:
@@ -756,7 +770,7 @@ class Ingestor:
         self.audit.write("resolve", "mentions_linked", {"mention_links": added})
 
     def _flag_cross_source_duplicates(self) -> None:
-        seen: dict[tuple, int] = {}
+        seen: dict[tuple, tuple[int, int]] = {}
         flagged = 0
         for r in self.conn.execute("SELECT record_id, file_id, record_type, ts_utc, content FROM records "
                                    "WHERE record_type IN ('message','call','email') AND ts_utc IS NOT NULL ORDER BY record_id").fetchall():
@@ -777,10 +791,10 @@ def _rmtree_readonly(path: Path) -> None:
     if not ((path / "run_manifest.json").exists() or (path / "case.db").exists()):
         raise FileExistsError(f"{path} is not empty and does not look like a previous Mapletrace run; refusing to delete it")
 
-    def onexc(func, p, _exc):
+    def retry_with_write_permission(func, p, _exc):
         os.chmod(p, stat.S_IWRITE)
         func(p)
-    shutil.rmtree(path, onexc=onexc)
+    shutil.rmtree(path, onerror=retry_with_write_permission)
 
 
 def ingest_zip(zip_path: str | Path, out_dir: str | Path, **kwargs) -> dict:

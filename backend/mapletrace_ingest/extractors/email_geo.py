@@ -135,7 +135,11 @@ def extract_calendar(ctx, file_id: int, path: Path) -> Outcome:
         else:
             lines.append(raw)
             starts.append(i + 1)
-    cal_name, cal_tz, ev, n, created = None, ctx.tz, None, 0, 0
+    cal_name, cal_tz, n, created = None, ctx.tz, 0, 0
+    ev: dict[str, str] | None = None
+    times: dict[str, tuple[str, dict[str, str]]] = {}
+    attendee_values: list[str] = []
+    event_line = 0
     for line, ln in zip(lines, starts):
         name, _, value = line.partition(":")
         key, *params = name.split(";")
@@ -149,33 +153,36 @@ def extract_calendar(ctx, file_id: int, path: Path) -> Outcome:
             except ZoneInfoNotFoundError:
                 pass
         elif key == "BEGIN" and value.upper() == "VEVENT":
-            ev = {"_line": ln, "ATTENDEE": []}
+            ev = {}
+            times = {}
+            attendee_values = []
+            event_line = ln
         elif key == "END" and value.upper() == "VEVENT" and ev is not None:
             n += 1
-            start = _ics_time(*ev["DTSTART"], cal_tz) if "DTSTART" in ev else None
-            end = _ics_time(*ev["DTEND"], cal_tz) if "DTEND" in ev else None
+            start = _ics_time(*times["DTSTART"], cal_tz) if "DTSTART" in times else None
+            end = _ics_time(*times["DTEND"], cal_tz) if "DTEND" in times else None
             ts = None
             if start:
                 ts = TimeValue(start.utc, start.start, end.end if end else start.end, start.raw,
                                start.precision, start.flags + (["window_is_event_span"] if end else []))
             organizer = ev.get("ORGANIZER", "").replace("mailto:", "").replace("MAILTO:", "") or None
-            attendees = [a.replace("mailto:", "").replace("MAILTO:", "") for a in ev["ATTENDEE"]]
+            attendees = [a.replace("mailto:", "").replace("MAILTO:", "") for a in attendee_values]
             summary = _ics_unescape(ev.get("SUMMARY", "(no title)"))
             location = _ics_unescape(ev.get("LOCATION", "")) or None
-            attrs = {k.lower(): _ics_unescape(v) for k, v in ev.items() if isinstance(v, str) and k not in {"SUMMARY"}}
+            attrs: dict[str, object] = {k.lower(): _ics_unescape(v) for k, v in ev.items() if k != "SUMMARY"}
             attrs.update({"attendees": attendees, "calendar": cal_name, "end": end.to_dict() if end else None})
             ents = [(organizer, "organizer")] + [(a, "attendee") for a in attendees] + [(cal_name, "calendar_owner")]
             ctx.add_record(file_id, "calendar_event", ts=ts, actor=cal_name or organizer,
                            content=summary + (f" @ {location}" if location else ""), attributes=attrs,
-                           locator={"line": ev["_line"], "vevent_index": n, "uid": ev.get("UID")},
+                           locator={"line": event_line, "vevent_index": n, "uid": ev.get("UID")},
                            reliability="recorded", entities=ents)
             created += 1
             ev = None
         elif ev is not None:
             if key in {"DTSTART", "DTEND"}:
-                ev[key] = (value, p)
+                times[key] = (value, p)
             elif key == "ATTENDEE":
-                ev["ATTENDEE"].append(value)
+                attendee_values.append(value)
             else:
                 ev[key] = value
     return Outcome("parsed" if created else "partial", "icalendar", [f"{created} calendar events", f"calendar: {cal_name or 'unnamed'}"])

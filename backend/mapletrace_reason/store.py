@@ -16,8 +16,7 @@ from datetime import datetime, timezone
 from functools import cached_property
 from pathlib import Path
 
-PROTECTED_KEYS = re.compile(r"(issuing_country|nationality|citizenship|ethnicity|race|religion|national_id_country|"
-                            r"place_of_birth|immigration)", re.I)
+from mapletrace_ingest.privacy import PROTECTED_KEYS as PROTECTED_KEYS
 _PLACE_KEYS = ("place", "door", "checkpoint", "zone", "room", "location", "computer", "host", "cabinet_id",
                "reader_id", "camera_id", "address", "site", "building", "name")
 _ID_KEYS = ("seq", "event_id", "record_id", "scan_id", "read_id", "visit_id", "entry_id", "id", "uid",

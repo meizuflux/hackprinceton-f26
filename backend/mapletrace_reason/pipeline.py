@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,7 +43,17 @@ def analyze(run_dir: str | Path, out_root: str | Path | None = None, previous: s
     out_root = Path(out_root) if out_root else run_dir / "analysis"
     version, out = history.next_version_dir(out_root)
     say = progress or (lambda stage, pct: None)
-    adb = sqlite3.connect(out / "analysis.db", check_same_thread=False)  # agent tools run on worker threads
+    with closing(sqlite3.connect(out / "analysis.db", check_same_thread=False)) as adb:
+        case = Case(run_dir)
+        with closing(case.conn):
+            summary = _analyze(case, adb, run_dir, out, version, previous, overrides_path, llm, say, trace)
+    (out_root / "LATEST").write_text(f"v{version}", encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    return summary
+
+
+def _analyze(case: Case, adb: sqlite3.Connection, run_dir: Path, out: Path, version: int,
+             previous: str | Path | None, overrides_path: str | Path | None, llm: dict | None, say, trace) -> dict:
     adb.executescript("""
         CREATE TABLE audit_log (seq INTEGER PRIMARY KEY, ts_utc TEXT NOT NULL, stage TEXT NOT NULL, action TEXT NOT NULL,
             file_id INTEGER, detail_json TEXT, prev_hash TEXT NOT NULL, entry_hash TEXT NOT NULL);
@@ -54,7 +65,6 @@ def analyze(run_dir: str | Path, out_root: str | Path | None = None, previous: s
         if (run_dir / "run_manifest.json").exists() else {}
     if ingest_manifest.get("audit_head_hash"):
         audit.head = ingest_manifest["audit_head_hash"]  # continue the ingestion chain
-    case = Case(run_dir)
     audit.write("analysis", "started", {"version": version, "pipeline_version": VERSION, "case_db_sha256":
                                         ingest_manifest.get("database_sha256"), "previous": str(previous) if previous else None,
                                         "llm": bool(llm)})
@@ -152,11 +162,12 @@ def analyze(run_dir: str | Path, out_root: str | Path | None = None, previous: s
     adb.executemany("INSERT OR REPLACE INTO items VALUES (?,?,?,?,?,?,?)",
                     [(it.id, it.kind, it.key, it.status, it.certainty, it.score, canonical_json(it.to_dict()))
                      for b in R.items.values() for it in b])
-    analysis = {"version": version, "pipeline_version": VERSION, "analysed_at": analysed_at, "case": case.info,
+    llm_summary: dict[str, object] = {**llm_run.summary(), **({"vision": vision_summary} if vision_summary else {})} \
+        if llm_run else {"enabled": False}
+    analysis: dict = {"version": version, "pipeline_version": VERSION, "analysed_at": analysed_at, "case": case.info,
                 "evidence": evidence, "verdicts": verdicts, "timeline": timeline, "changes": changes, "overrides": applied,
                 "verification": verification, "coverage": tl.source_coverage(ctx),
-                "llm": {**llm_run.summary(), **({"vision": vision_summary} if vision_summary else {})}
-                if llm_run else {"enabled": False}}
+                "llm": llm_summary}
     for kind, b in R.items.items():
         analysis[plural(kind)] = [it.to_dict() for it in b]
     audit_rows = [{"id": f"A-{r[0]}", "time": r[1], "title": f"{r[2]}: {r[3].replace('_', ' ')}",
@@ -177,7 +188,7 @@ def analyze(run_dir: str | Path, out_root: str | Path | None = None, previous: s
             label_summary = {"enabled": True, "error": str(exc)[:300]}
             audit.write("llm", "display_labels_failed", {"error": str(exc)[:300]})
         if label_summary and llm_run:
-            analysis["llm"]["labels"] = label_summary
+            llm_summary["labels"] = label_summary
     graph = {"nodes": brd["nodes"], "edges": brd["edges"]}
     if trace:
         trace.totals.update({"records": len(case.records), "nodes": len(brd["nodes"]), "edges": len(brd["edges"]),
@@ -188,14 +199,9 @@ def analyze(run_dir: str | Path, out_root: str | Path | None = None, previous: s
         (out / name).write_text(json.dumps(obj, indent=1, default=str, ensure_ascii=False), encoding="utf-8")
     audit.write("analysis", "outputs_written", {name: hashlib.sha256((out / name).read_bytes()).hexdigest() for name in outputs})
     adb.commit()
-    head = audit.head
-    adb.close()
-    (out_root / "LATEST").write_text(f"v{version}", encoding="utf-8")
-    summary = {"version": version, "out_dir": str(out), "audit_head": head,
+    return {"version": version, "out_dir": str(out), "audit_head": audit.head,
                "counts": {k: len(v) for k, v in R.items.items()}, "changes": len(changes),
                "dropped_by_verifier": len(verification["items_dropped"]), "llm": analysis["llm"]}
-    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
-    return summary
 
 
 _STAGE_LABELS = {"ml_signals": "ML signals", "connections": "Identity connections", "findings": "Findings",
