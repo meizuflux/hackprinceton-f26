@@ -60,6 +60,7 @@ export function CaseTitle({
 
 export function CaseWorkspace({
   data,
+  caseReady = true,
   projectName,
   view,
   sourceId,
@@ -70,6 +71,7 @@ export function CaseWorkspace({
   children,
 }: {
   data: CaseData;
+  caseReady?: boolean;
   projectName?: string;
   view: WorkspaceView;
   sourceId?: string;
@@ -382,6 +384,7 @@ export function CaseWorkspace({
         >
           <ChatPanel
             caseId={data.id}
+            availabilityReady={caseReady}
             onOpenSource={openSource}
             sourceIds={data.sources.map((source) => source.id)}
           />

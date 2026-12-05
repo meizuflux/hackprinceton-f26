@@ -174,6 +174,18 @@ describe("media card rendering", () => {
     expect(expanded).toContain("pin-media");
     expect(expanded).toContain("1:01");
   });
+
+  it("renders an unavailable fallback in MediaInspector when no file URL is available", async () => {
+    const { api } = await import("../api/client");
+    const spy = vi.spyOn(api, "evidenceFileUrl").mockReturnValueOnce(undefined);
+    const html = renderToStaticMarkup(
+      <MediaInspector node={node(video) as never} caseId="c1" />,
+    );
+    expect(html).toContain("inspector-media-fallback");
+    expect(html).toContain("The video could not be loaded.");
+    expect(html).not.toContain("Open original file");
+    spy.mockRestore();
+  });
 });
 
 describe("replay of media cards", () => {

@@ -178,6 +178,7 @@ export default function App() {
           data={caseQuery.data}
           projects={listedProjects}
           projectsError={projectsError}
+          projectsLoading={api.mode === "live" && casesQuery.isPending}
           projectsRetrying={
             casesQuery.isFetching && projectsError !== undefined
           }

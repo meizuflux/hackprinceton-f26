@@ -34,7 +34,6 @@ describe("AskWidget", () => {
     expect(html).toContain("ask-box");
     expect(html).not.toContain("chat-message");
   });
-
   it("disables free-form chat in replay-only mode and keeps recorded suggestions usable", () => {
     vi.mocked(useCaseChat).mockReturnValue({
       status: {
@@ -67,5 +66,13 @@ describe("AskWidget", () => {
       true,
     );
     expect(onAsk).toHaveBeenCalledOnce();
+  });
+
+  it("stays disabled while chat availability waits on an unfinished upload", () => {
+    const html = renderToStaticMarkup(
+      <AskWidget caseId="c4" enabled={false} onAsk={() => {}} />,
+    );
+    expect(html).toContain("Chat is unavailable");
+    expect(html).toContain("disabled");
   });
 });

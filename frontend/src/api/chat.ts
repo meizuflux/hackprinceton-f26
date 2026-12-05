@@ -108,24 +108,62 @@ const apiBase = resolveChatBase(
   import.meta.env.MODE,
 );
 
+async function readJsonBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      throw error;
+    return undefined;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiBase}${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => null);
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...init?.headers },
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      throw error;
     throw new ChatRequestError(
-      typeof detail?.error?.message === "string"
+      error instanceof Error && error.message.trim()
+        ? error.message
+        : "The chat service is unreachable.",
+      "unreachable",
+    );
+  }
+  if (!response.ok) {
+    const detail = (await readJsonBody(response)) as
+      | {
+          error?: { message?: unknown; code?: unknown };
+          detail?: unknown;
+        }
+      | null
+      | undefined;
+    const message =
+      typeof detail?.error?.message === "string" && detail.error.message.trim()
         ? detail.error.message
-        : typeof detail?.detail === "string"
+        : typeof detail?.detail === "string" && detail.detail.trim()
           ? detail.detail
-          : `Chat service returned ${response.status}.`,
+          : `Chat service returned ${response.status}.`;
+    throw new ChatRequestError(
+      message,
       typeof detail?.error?.code === "string" ? detail.error.code : undefined,
       response.status,
     );
   }
-  return response.json() as Promise<T>;
+  const body = await readJsonBody(response);
+  if (body === undefined) {
+    throw new ChatRequestError(
+      "The chat service returned a response the app could not read. Try again.",
+      "invalid_response",
+      response.status,
+    );
+  }
+  return body as T;
 }
 
 function validCitation(citation: ChatCitation | null | undefined) {
@@ -180,6 +218,12 @@ export function citationLabel(citation: ChatCitation) {
 
 export const chatApi = {
   async status(caseId: string, signal?: AbortSignal): Promise<ChatStatus> {
+    if (!hasChatBackend && import.meta.env.MODE !== "test") {
+      return {
+        available: false,
+        reason: "Chat is unavailable for this fictional preview case.",
+      };
+    }
     let result: ChatStatus;
     try {
       result = await request<ChatStatus>(

@@ -5,6 +5,7 @@ import type {
   EvidenceEdge,
   EvidenceNode,
 } from "../api/types";
+import { resolveStoryTransition } from "./useStoryBoard";
 import { PIN_GAP } from "./board-layout";
 import {
   REVEAL_LIMIT,
@@ -344,5 +345,31 @@ describe("reveal", () => {
     expect(revealAnchor("lone", edges, visible, groups)).toBe(
       byTitle("Other phones & accounts").id,
     );
+  });
+
+  it("resets and switches view mode when story arrives or disappears asynchronously", () => {
+    expect(
+      resolveStoryTransition("[null,[],[]]", "[null,[],[]]", false),
+    ).toEqual({
+      changed: false,
+    });
+    expect(
+      resolveStoryTransition("[null,[],[]]", '["n1",["n1"],[]]', true),
+    ).toEqual({
+      changed: true,
+      nextViewMode: "story",
+    });
+    expect(
+      resolveStoryTransition('["n1",["n1"],[]]', '["n2",["n2"],[]]', true),
+    ).toEqual({
+      changed: true,
+      nextViewMode: undefined,
+    });
+    expect(
+      resolveStoryTransition('["n1",["n1"],[]]', "[null,[],[]]", false),
+    ).toEqual({
+      changed: true,
+      nextViewMode: "full",
+    });
   });
 });

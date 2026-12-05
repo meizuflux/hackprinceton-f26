@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Crosshair,
   Download,
+  ImageOff,
   PanelRightOpen,
   ShieldAlert,
   ShieldCheck,
@@ -341,21 +342,64 @@ function ViewerBody({
   const inline = api.evidenceFileUrl(caseId, view.evidenceId, {
     inline: true,
   });
+  const [mediaFailed, setMediaFailed] = useState(false);
+  useEffect(() => {
+    setMediaFailed(false);
+  }, [caseId, view.evidenceId, view.kind, inline]);
+
+  const mediaFallback = (label: string) => (
+    <div className="raw-viewer-message" role="status">
+      <ImageOff size={18} aria-hidden="true" />
+      <div>
+        <h3>
+          {inline
+            ? `The ${label} could not be loaded`
+            : "Original file unavailable"}
+        </h3>
+        <p>
+          {inline
+            ? "The browser could not display this file inline. Open or download the read-only copy instead."
+            : "This adapter cannot serve the original file bytes."}
+        </p>
+        {inline && (
+          <a
+            className="button button-secondary"
+            href={inline}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open original file
+          </a>
+        )}
+      </div>
+    </div>
+  );
+
   switch (view.kind) {
     case "image":
+      if (!inline || mediaFailed) return mediaFallback("image");
       return (
         <figure className="raw-media">
           <img
             src={inline}
             alt={`Evidence ${view.evidenceId}, ${view.filename}`}
+            onError={() => setMediaFailed(true)}
           />
         </figure>
       );
     case "video":
+      if (!inline || mediaFailed) return mediaFallback("video");
       return (
         <figure className="raw-media">
-          <video src={inline} controls preload="metadata">
-            <a href={inline}>Open the video</a>
+          <video
+            src={inline}
+            controls
+            preload="metadata"
+            onError={() => setMediaFailed(true)}
+          >
+            <a href={inline} target="_blank" rel="noreferrer">
+              Open the video
+            </a>
           </video>
           <figcaption>
             Container metadata is what ingestion read; the frames themselves
@@ -364,18 +408,42 @@ function ViewerBody({
         </figure>
       );
     case "audio":
+      if (!inline || mediaFailed) return mediaFallback("audio");
       return (
         <figure className="raw-media raw-media-audio">
-          <audio src={inline} controls preload="metadata" />
+          <audio
+            src={inline}
+            controls
+            preload="metadata"
+            onError={() => setMediaFailed(true)}
+          />
         </figure>
       );
     case "pdf":
+      if (!inline) return mediaFallback("PDF");
       return (
-        <iframe
-          className="raw-pdf"
-          title={`${view.filename} (PDF)`}
-          src={`${inline}${view.target?.page ? `#page=${view.target.page}` : ""}`}
-        />
+        <div className="raw-pdf-wrap">
+          <p className="raw-pdf-original">
+            <span>
+              {view.target?.page
+                ? `Opening at page ${view.target.page} when supported by your browser.`
+                : "PDF preview rendered by your browser."}
+            </span>
+            <a
+              className="raw-pdf-link"
+              href={inline}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open original PDF
+            </a>
+          </p>
+          <iframe
+            className="raw-pdf"
+            title={`${view.filename} (PDF)`}
+            src={`${inline}${view.target?.page ? `#page=${view.target.page}` : ""}`}
+          />
+        </div>
       );
     case "binary":
       return (

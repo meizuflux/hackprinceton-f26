@@ -357,6 +357,12 @@
   color: var(--muted);
 }
 
+.project-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .project-status {
   display: flex;
   align-items: center;

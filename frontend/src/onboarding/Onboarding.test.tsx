@@ -10,12 +10,16 @@ const render = ({
   data,
   projectsError,
   projectsRetrying,
+  projectsLoading,
+  opening = false,
 }: {
   projects: SessionProject[];
   persistent?: boolean;
   data?: CaseData;
   projectsError?: string;
   projectsRetrying?: boolean;
+  projectsLoading?: boolean;
+  opening?: boolean;
 }) =>
   renderToStaticMarkup(
     <ProjectManager
@@ -23,11 +27,12 @@ const render = ({
       projects={projects}
       projectsError={projectsError}
       projectsRetrying={projectsRetrying}
+      projectsLoading={projectsLoading}
       onRetryProjects={() => {}}
       persistent={persistent}
       navigate={() => {}}
       onDemo={() => {}}
-      opening={false}
+      opening={opening}
       error=""
     />,
   );
@@ -95,5 +100,26 @@ describe("project manager demo entry", () => {
     });
     expect(html).toContain("Retrying…");
     expect(html).toContain("disabled");
+  });
+
+  it("shows a loading status instead of an empty state while live projects load", () => {
+    const html = render({
+      persistent: true,
+      projects: [],
+      projectsLoading: true,
+    });
+    expect(html).toContain("Loading projects…");
+    expect(html).toContain("<span>—</span>");
+    expect(html).not.toContain("No projects yet");
+    expect(html).toContain("Open the Kestrel demo");
+  });
+
+  it("disables project cards while a case is opening", () => {
+    const html = render({
+      persistent: true,
+      projects: [{ caseId: "harbor-review", name: "Harbor review" }],
+      opening: true,
+    });
+    expect(html).toContain('class="project-card" disabled=""');
   });
 });

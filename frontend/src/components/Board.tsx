@@ -966,6 +966,56 @@ function BoardCanvas({
   // when it has cards; otherwise the camera would stay fixed on an empty frame.
   const framedReplay = useRef<CaseData | null>(null);
   const [flowReady, setFlowReady] = useState(false);
+  const needsFitOnReturn = useRef(!active);
+  const prevLayoutForFit = useRef(layoutData);
+  useEffect(() => {
+    if (!active && (growing || prevLayoutForFit.current !== layoutData)) {
+      needsFitOnReturn.current = true;
+    }
+    prevLayoutForFit.current = layoutData;
+    if (
+      !active ||
+      growing ||
+      !needsFitOnReturn.current ||
+      !flowReady ||
+      flowNodes.length === 0
+    )
+      return;
+    needsFitOnReturn.current = false;
+    const timer = window.setTimeout(() => {
+      requestAnimationFrame(() => {
+        try {
+          void fitView(
+            storyModeRef.current
+              ? {
+                  padding: storyPadding(),
+                  duration: 450,
+                  minZoom: 0.35,
+                  maxZoom: 1,
+                }
+              : {
+                  padding: fitPadding,
+                  ...fitZoom,
+                  duration: 450,
+                },
+          );
+        } catch {
+          // Graceful fallback
+        }
+      });
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [
+    active,
+    growing,
+    flowReady,
+    flowNodes.length,
+    layoutData,
+    fitView,
+    storyPadding,
+    fitPadding,
+    fitZoom,
+  ]);
   // Opening on the story as a replay ends: ease from the growing board's camera.
   const morphFit = useRef(false);
   const { handoff: morphHandoff, begin: beginMorph, fitStory } = morph;
@@ -1227,6 +1277,7 @@ export function Board(
   props: BoardCanvasProps & {
     /** Run panel from the replay, mounted beside the Ask widget. */
     hud?: ReactNode;
+    caseReady?: boolean;
     onAskQuestion: () => void;
   },
 ) {
@@ -1236,7 +1287,11 @@ export function Board(
         <BoardCanvas {...props} />
       </ReactFlowProvider>
       {props.hud}
-      <AskWidget caseId={props.data.id} onAsk={props.onAskQuestion} />
+      <AskWidget
+        caseId={props.data.id}
+        enabled={props.caseReady}
+        onAsk={props.onAskQuestion}
+      />
     </>
   );
 }

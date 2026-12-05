@@ -27,7 +27,10 @@ export type ChatFailure = {
 export function useCaseChat(
   caseId: string,
   /** Only the chat tab asks questions queued from the mind map; the map widget must not take them. */
-  { takeQueued = false }: { takeQueued?: boolean } = {},
+  {
+    takeQueued = false,
+    enabled = true,
+  }: { takeQueued?: boolean; enabled?: boolean } = {},
 ) {
   const [status, setStatus] = useState<ChatStatus | null>(null);
   const [messages, setMessages] = useState<ChatEntry[]>([]);
@@ -41,6 +44,11 @@ export function useCaseChat(
   threadRef.current = threadId;
 
   useEffect(() => {
+    if (!enabled) {
+      setStatus(null);
+      setStatusError(undefined);
+      return;
+    }
     const controller = new AbortController();
     setStatus(null);
     setStatusError(undefined);
@@ -60,7 +68,7 @@ export function useCaseChat(
         );
       });
     return () => controller.abort();
-  }, [caseId, statusCheck]);
+  }, [caseId, statusCheck, enabled]);
 
   useEffect(() => {
     setMessages([]);

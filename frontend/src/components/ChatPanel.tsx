@@ -156,16 +156,21 @@ export function ChatThread({
 
 type ChatPanelProps = {
   caseId: string;
+  availabilityReady?: boolean;
   onOpenSource: (sourceId: string) => void;
   sourceIds?: readonly string[];
 };
 
 export function ChatPanel({
   caseId,
+  availabilityReady = true,
   onOpenSource,
   sourceIds = [],
 }: ChatPanelProps) {
-  const chat = useCaseChat(caseId, { takeQueued: true });
+  const chat = useCaseChat(caseId, {
+    takeQueued: true,
+    enabled: availabilityReady,
+  });
   // New questions wait until the current answer has finished playing, so two answers never animate at once.
   const [playing, setPlaying] = useState(false);
   const busy = chat.pending || playing;

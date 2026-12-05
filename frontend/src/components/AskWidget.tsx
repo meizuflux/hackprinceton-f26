@@ -28,16 +28,18 @@ export function submitToChat(
  */
 export function AskWidget({
   caseId,
+  enabled = true,
   onAsk,
 }: {
   caseId: string;
+  enabled?: boolean;
   /** Called after the question is queued; the host navigates to the chat tab. */
   onAsk: () => void;
 }) {
-  const chat = useCaseChat(caseId);
+  const chat = useCaseChat(caseId, { enabled });
   const [draft, setDraft] = useState("");
-  const available = chat.status?.available === true;
-  const enabled = available && chat.live;
+  const available = enabled && chat.status?.available === true;
+  const freeFormEnabled = available && chat.live;
   const replayOnly =
     chat.status?.reason?.toLowerCase().includes("replay-only") ?? false;
   const recorded = (chat.status?.suggestions ?? []).filter(
@@ -101,7 +103,7 @@ export function AskWidget({
           value={draft}
           maxLength={1000}
           onChange={(event) => setDraft(event.target.value)}
-          disabled={!enabled}
+          disabled={!freeFormEnabled}
           placeholder={
             !available
               ? "Chat is unavailable"
@@ -116,7 +118,7 @@ export function AskWidget({
           type="submit"
           className="ask-send"
           aria-label="Send question"
-          disabled={!draft.trim() || !enabled}
+          disabled={!draft.trim() || !freeFormEnabled}
         >
           <ArrowUp size={15} />
         </button>
