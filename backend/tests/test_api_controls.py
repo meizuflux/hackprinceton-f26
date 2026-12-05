@@ -26,7 +26,8 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setenv("MAPLETRACE_DATA", str(tmp_path / "data"))
     for name in ("MAPLETRACE_ALLOW_UPLOADS", "MAPLETRACE_ALLOW_LIVE", "MAPLETRACE_API_TOKEN",
                  "MAPLETRACE_TRUST_PROXY", "MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN",
-                 "MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN", "MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN"):
+                 "MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN", "MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN",
+                 "MAPLETRACE_AUDIT_RATE_LIMIT_PER_MIN"):
         monkeypatch.delenv(name, raising=False)
     import mapletrace_api.app as appmod
     importlib.reload(appmod)
@@ -42,7 +43,8 @@ def read_only_api(tmp_path, monkeypatch):
     monkeypatch.setenv("MAPLETRACE_READ_ONLY", "1")
     for name in ("MAPLETRACE_ALLOW_UPLOADS", "MAPLETRACE_ALLOW_LIVE", "MAPLETRACE_API_TOKEN",
                  "MAPLETRACE_TRUST_PROXY", "MAPLETRACE_CHAT_RATE_LIMIT_PER_MIN",
-                 "MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN", "MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN"):
+                 "MAPLETRACE_UPLOAD_RATE_LIMIT_PER_MIN", "MAPLETRACE_DEMO_RATE_LIMIT_PER_MIN",
+                 "MAPLETRACE_AUDIT_RATE_LIMIT_PER_MIN"):
         monkeypatch.delenv(name, raising=False)
     import mapletrace_api.app as appmod
     importlib.reload(appmod)
@@ -537,7 +539,7 @@ def test_audit_chain_treats_an_analysis_db_open_error_as_a_failed_check(uploaded
     monkeypatch.setattr(appmod, "_ro", ro)
     body = _chain(client, case_id)
     assert body["verified"] is False
-    assert any(c["source"] == "analysis" and not c["ok"] and "vanished" in c["message"] for c in body["checks"])
+    assert any(c["source"] == "analysis" and not c["ok"] and "could not be" in c["message"] for c in body["checks"])
 
 
 # --------------------------------------------------------------------- finding 17: status paths

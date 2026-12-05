@@ -29,6 +29,7 @@ Public deployments are replay-only with MAPLETRACE_ALLOW_UPLOADS=0 and MAPLETRAC
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -41,11 +42,12 @@ import tarfile
 import tempfile
 import threading
 import time
-import traceback
 import uuid
 import zipfile
-from collections import deque
+from collections import OrderedDict, deque
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -72,7 +74,21 @@ from mapletrace_reason.store import PROTECTED_KEYS, citation_id, unique_labels
 from mapletrace_api import viewer
 
 DATA = Path(os.environ.get("MAPLETRACE_DATA", Path(__file__).resolve().parents[1] / "data"))
-MAX_UPLOAD = int(os.environ.get("MAPLETRACE_MAX_UPLOAD_MB", "100")) * 1024 * 1024
+
+
+def _upload_limit() -> int:
+    try:
+        value = int(os.environ.get("MAPLETRACE_MAX_UPLOAD_MB", "100"))
+        if value <= 0:
+            raise ValueError
+        return value * 1024 * 1024
+    except ValueError:
+        raise ValueError("MAPLETRACE_MAX_UPLOAD_MB must be a positive integer") from None
+
+
+MAX_UPLOAD = _upload_limit()
+PUBLIC_JOB_FAILURE = "Analysis failed. Check the server logs for details."
+
 SECTIONS = {"graph", "gaps", "insights", "suggestions", "contradictions", "explanations", "timeline", "audit", "changes",
             "sources", "nodes", "edges", "uncertainTimes", "missingPeriods", "sourceGroups", "signals"}
 CASE_ID_RE = re.compile(r"[a-z0-9-]{1,64}")
@@ -142,6 +158,7 @@ class _RateLimiter:
 CHAT_LIMITER = _RateLimiter(CHAT_LIMIT)
 UPLOAD_LIMITER = _RateLimiter(UPLOAD_LIMIT)
 DEMO_LIMITER = _RateLimiter(DEMO_LIMIT)
+AUDIT_LIMITER = _RateLimiter(_env_limit("MAPLETRACE_AUDIT_RATE_LIMIT_PER_MIN", 6))
 
 
 def _client_key(request: Request) -> str:
@@ -162,6 +179,7 @@ def _guard(request: Request, limiter: _RateLimiter, *, require_token: bool = Tru
         if not hmac.compare_digest(supplied, f"Bearer {API_TOKEN}"):
             raise ApiError(401, "unauthorized", "a valid bearer token is required")
     if not limiter.allow(_client_key(request)):
+        _log.warning("request rate limited: %s %s", request.method, request.url.path)
         raise ApiError(429, "rate_limited", "too many requests; try again later")
     request.state.policy_checked = True
 # Import-time analysis (investigator and verifier) and image descriptions; see mapletrace_reason/models.py.
@@ -175,11 +193,25 @@ DEMO_CASE_ID = "kestrel-demo"
 
 # The docs routes do not exist at all in read-only mode, so /docs, /redoc and /openapi.json fall through to
 # the ordinary unknown-route handler and leave no trace of the schema.
-app = FastAPI(title="Mapletrace API", version="0.1.0",
+@asynccontextmanager
+async def _lifespan(app):
+    for role in models.ROLES:
+        try:
+            models.resolve(role)
+        except ValueError as exc:
+            raise ValueError(f"invalid model configuration for {role}: {exc}") from exc
+    _log.info("startup policy read_only=%s uploads=%s live=%s token_required=%s readiness=%s",
+              READ_ONLY, ALLOW_UPLOADS and not READ_ONLY, ALLOW_LIVE and not READ_ONLY,
+              bool(API_TOKEN), _readiness())
+    yield
+
+
+app = FastAPI(lifespan=_lifespan, title="Mapletrace API", version="0.1.0",
               docs_url=None if READ_ONLY else "/docs", redoc_url=None if READ_ONLY else "/redoc",
               openapi_url=None if READ_ONLY else "/openapi.json")
 app.add_middleware(CORSMiddleware, allow_methods=["*"], allow_headers=["*"],
-                   allow_origins=os.environ.get("MAPLETRACE_CORS", "http://localhost:5173,http://127.0.0.1:5173").split(","))
+                   allow_origins=[origin.strip() for origin in os.environ.get(
+                       "MAPLETRACE_CORS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if origin.strip()])
 
 
 class PolicyRoute(APIRoute):
@@ -209,14 +241,21 @@ class PolicyRoute(APIRoute):
 
 app.router.route_class = PolicyRoute
 chat_service = ChatService()
-_case_chat_services: dict[str, ChatService] = {}
+_case_chat_services: OrderedDict[str, ChatService] = OrderedDict()
+MAX_CASE_SERVICES = 16
 
 
 def _case_chat_service(case_id: str) -> ChatService:
     if chat_service.cache_dir is not None:  # injected services and offline recording callers
         return chat_service
     with _lock:
-        return _case_chat_services.setdefault(case_id, ChatService(cache_dir=_case_dir(case_id) / "llm_cache"))
+        service = _case_chat_services.get(case_id)
+        if service is None:
+            service = _case_chat_services[case_id] = ChatService(cache_dir=_case_dir(case_id) / "llm_cache")
+        _case_chat_services.move_to_end(case_id)
+        while len(_case_chat_services) > MAX_CASE_SERVICES:
+            _case_chat_services.popitem(last=False)
+        return service
 
 
 
@@ -442,11 +481,22 @@ def _run_version(job_id: str, case_id: str, version: int, previous: Optional[str
         trace.finish("ready")  # after case.json lists the version, so a client that sees "ready" can load the case
         _job(job_id, status="ready", progress=100, stage="done", message="Analysis ready",
              summary=_public_summary(summary))
-    except Exception as exc:  # noqa: BLE001 - report the failure to the client
+    except Exception:  # noqa: BLE001 - report the failure to the client
         if trace is not None:
             trace.finish("failed")
-        _job(job_id, status="failed", progress=100, stage="failed", message=f"{type(exc).__name__}: {exc}",
-             trace=traceback.format_exc(limit=4))
+        _log.exception("background analysis failed job=%s", job_id)
+        _job(job_id, status="failed", progress=100, stage="failed", message=PUBLIC_JOB_FAILURE)
+
+
+@lru_cache(maxsize=32)
+def _parsed_board(path: Path, identity: tuple) -> dict:
+    return _read_json(path)
+
+
+def _board_data(path: Path) -> dict:
+    stat = path.stat()
+    # Never hand a shared mutable object to a response builder.
+    return copy.deepcopy(_parsed_board(path.resolve(), (stat.st_ino, stat.st_size, stat.st_mtime_ns)))
 
 
 def _board(case_id: str) -> dict:
@@ -455,7 +505,7 @@ def _board(case_id: str) -> dict:
     if meta.get("latest") is None:
         raise ApiError(409, "not_ready", "the case has no finished analysis yet")
     v = meta["versions"][meta["latest"]]
-    board = _read_json(case_dir / v["analysis_dir"] / "board.json")
+    board = _board_data(case_dir / v["analysis_dir"] / "board.json")
     board["id"] = case_id
     return board
 
@@ -487,13 +537,41 @@ def _scalar(v) -> bool:
     return v is None or isinstance(v, (str, int, float, bool))
 
 
+def _readiness() -> dict:
+    data_ok = snapshot_ok = False
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=DATA) as probe:
+            probe.write(b"ready")
+            probe.seek(0)
+            data_ok = probe.read() == b"ready"
+    except OSError:
+        pass
+    try:
+        stat = DEMO_SNAPSHOT.stat()
+        snapshot_ok = _snapshot_valid(DEMO_SNAPSHOT, (stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    except OSError:
+        pass
+    return {"dataAccessible": data_ok, "demoSnapshot": snapshot_ok}
+
+
+@lru_cache(maxsize=4)
+def _snapshot_valid(path: Path, identity: tuple) -> bool:
+    try:
+        return tarfile.is_tarfile(path)
+    except (OSError, tarfile.TarError):
+        return False
+
+
 # --------------------------------------------------------------------------- routes
 @app.get("/health")
 def health():
     # llmLive: a key is configured *and* this server allows billed live uploads.
     # models: the resolved provider:model per role (never keys), and whether each could call its provider live.
     # policy: effective abuse controls, so operators and clients can see why writes or live work are refused.
-    return {"ok": True, "time": _now(), "llmLive": INVESTIGATOR.live() and ALLOW_LIVE, "models": models.summary(),
+    readiness = _readiness()
+    return {"ok": all(readiness.values()), "readiness": readiness, "time": _now(),
+            "llmLive": INVESTIGATOR.live() and ALLOW_LIVE and not READ_ONLY, "models": models.summary(),
             "policy": {"readOnly": READ_ONLY, "uploads": ALLOW_UPLOADS and not READ_ONLY,
                        "liveUploads": ALLOW_LIVE and not READ_ONLY,
                        "liveChat": not READ_ONLY and ALLOW_LIVE and chat_service.live(),
@@ -510,7 +588,7 @@ async def upload(request: Request, background: BackgroundTasks, file: UploadFile
     _read_only_guard()
     # the /docs form pre-fills optional fields with the placeholder "string"; treat that as empty
     case_name = None if (case_name or "").strip() in ("", "string") else case_name
-    timezone_name = None if (timezone_name or "").strip() in ("", "string") else timezone_name.strip()
+    timezone_name = None if (timezone_name or "").strip() in ("", "string") else (timezone_name or "").strip()
     analysis_mode = (analysis_mode or "").strip().lower() or "replay"
     if analysis_mode not in ("replay", "live"):
         raise ApiError(400, "bad_analysis_mode", "analysis_mode must be 'replay' or 'live'")
@@ -651,6 +729,8 @@ def status(job_id: str):
         raise ApiError(404, "job_not_found", f"no job {job_id}")
     job = _read_json(p)
     job.pop("trace", None)
+    if job.get("status") == "failed":
+        job["message"] = PUBLIC_JOB_FAILURE
     if isinstance(job.get("summary"), dict):
         job["summary"] = _public_summary(job["summary"])  # jobs written before the path was stripped
     return job
@@ -746,7 +826,7 @@ def view_evidence(case_id: str, evidence_id: str, locator: Optional[str] = None,
         excerpt = None
         if locator and (analysis_dir / "board.json").exists():
             sid = citation_id(_evidence_id(row), locator)
-            excerpt = next((s.get("excerpt") for s in _read_json(analysis_dir / "board.json").get("sources", [])
+            excerpt = next((s.get("excerpt") for s in _board_data(analysis_dir / "board.json").get("sources", [])
                             if s.get("id") == sid), None)
         return viewer.build_view(con, ingest_dir, row, locator or None, offset, limit, excerpt)
     except viewer.ViewError as exc:
@@ -789,7 +869,7 @@ def get_records(case_id: str, evidenceId: Optional[str] = None, limit: int = 100
     if limit < 1 or limit > 500 or offset < 0:
         raise ApiError(400, "bad_paging", "limit must be 1-500 and offset >= 0")
     ingest_dir, analysis_dir = _latest_dirs(case_id)
-    board = _read_json(analysis_dir / "board.json")
+    board = _board_data(analysis_dir / "board.json")
     source_ids = {s["id"] for s in board.get("sources", [])}
     con = _ro(ingest_dir / "case.db")
     try:
@@ -835,15 +915,16 @@ def get_records(case_id: str, evidenceId: Optional[str] = None, limit: int = 100
 
 
 @app.get("/cases/{case_id}/audit-chain")
-def get_audit_chain(case_id: str):
+def get_audit_chain(case_id: str, request: Request):
+    _guard(request, AUDIT_LIMITER, require_token=False)
     ingest_dir, analysis_dir = _latest_dirs(case_id)
     checks = []
     try:
         ingest = verify_run(ingest_dir)
         checks += [{"source": "ingest", **c} for c in ingest["checks"]]
         ingest_head = ingest["head"]
-    except (OSError, KeyError, ValueError, TypeError, sqlite3.Error) as exc:
-        checks.append({"source": "ingest", "ok": False, "message": f"ingestion run could not be verified: {exc}"})
+    except (OSError, KeyError, ValueError, TypeError, sqlite3.Error):
+        checks.append({"source": "ingest", "ok": False, "message": "ingestion run could not be verified"})
         ingest_head = GENESIS_HASH
 
     def rows(db: Path, source: str) -> tuple[list[dict], Optional[str]]:
@@ -858,8 +939,8 @@ def get_audit_chain(case_id: str):
                                              "entry_hash FROM audit_log ORDER BY seq")], None
             finally:
                 con.close()
-        except (sqlite3.Error, ApiError, ValueError, TypeError) as exc:
-            return [], f"{source} audit log could not be read: {getattr(exc, 'message', exc)}"
+        except (sqlite3.Error, ApiError, ValueError, TypeError):
+            return [], f"{source} audit log could not be read"
 
     entries, ingest_read_error = rows(ingest_dir / "case.db", "ingest")
     if ingest_read_error:
@@ -871,19 +952,36 @@ def get_audit_chain(case_id: str):
                 ok, msg = verify_audit_chain(con, start=ingest_head)
             finally:
                 con.close()
-        except (sqlite3.Error, ApiError) as exc:
-            ok, msg = False, f"analysis audit log could not be verified: {getattr(exc, 'message', exc)}"
+        except (sqlite3.Error, ApiError):
+            ok, msg = False, "analysis audit log could not be verified"
         checks.append({"source": "analysis", "ok": ok, "message": "analysis audit log: " + msg})
         analysis, analysis_read_error = rows(analysis_dir / "analysis.db", "analysis")
         if analysis_read_error:
             checks.append({"source": "analysis", "ok": False, "message": analysis_read_error})
         written = next((e for e in reversed(analysis) if e["action"] == "outputs_written"), None)
-        if written:
-            for name, sha in written["detail"].items():
-                p = analysis_dir / name
-                same = p.exists() and hashlib.sha256(p.read_bytes()).hexdigest() == sha
+        required = {"analysis.json", "board.json", "graph.json"}
+        detail = written["detail"] if written else None
+        valid = isinstance(detail, dict) and set(detail) == required
+        checks.append({"source": "analysis", "ok": valid,
+                       "message": "required output hash manifest is present" if valid else
+                                  "required output hash manifest is missing or invalid"})
+        if valid:
+            for name in sorted(required):
+                sha = detail[name]
+                path = analysis_dir / name
+                same = False
+                if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{64}", sha) and not path.is_symlink():
+                    try:
+                        digest = hashlib.sha256()
+                        with path.open("rb") as source:
+                            for chunk in iter(lambda: source.read(1 << 20), b""):
+                                digest.update(chunk)
+                        same = digest.hexdigest() == sha
+                    except OSError:
+                        pass
                 checks.append({"source": "analysis", "ok": same,
-                               "message": f"{name} {'matches' if same else 'does not match'} the hash in the audit log"})
+                               "message": f"{name} matches the hash in the audit log" if same else
+                                          f"{name} does not match the hash in the audit log"})
         entries += analysis
     else:
         checks.append({"source": "analysis", "ok": False, "message": "analysis.db is missing"})
@@ -968,8 +1066,9 @@ def _reanalyse(job_id: str, case_id: str, v: dict) -> None:
             _write_json(case_dir / "case.json", meta)
         _job(job_id, status="ready", progress=100, stage="done", message="Analysis ready",
              summary=_public_summary(summary))
-    except Exception as exc:  # noqa: BLE001
-        _job(job_id, status="failed", progress=100, stage="failed", message=f"{type(exc).__name__}: {exc}")
+    except Exception:  # noqa: BLE001
+        _log.exception("background reanalysis failed job=%s", job_id)
+        _job(job_id, status="failed", progress=100, stage="failed", message=PUBLIC_JOB_FAILURE)
 
 
 @app.post("/cases/{case_id}/evidence")
@@ -1023,10 +1122,17 @@ def get_trace(case_id: str, after: str = "0"):
             raise ValueError
     except ValueError:
         raise ApiError(400, "bad_after", "after must be a non-negative integer")
-    versions = sorted((d for d in (case_dir / "ingest").glob("v*") if d.name[1:].isdigit()),
-                      key=lambda d: int(d.name[1:]), reverse=True) if (case_dir / "ingest").exists() else []
-    path = next((d / "trace.jsonl" for d in versions if (d / "trace.jsonl").exists()), None)
     meta = _read_json(case_dir / "case.json")
+    path = None
+    if meta.get("latest") is not None:
+        version = meta["versions"][meta["latest"]]
+        candidate = case_dir / version["ingest_dir"] / "trace.jsonl"
+        if candidate.exists():
+            path = candidate
+    else:
+        versions = sorted((d for d in (case_dir / "ingest").glob("v*") if d.name[1:].isdigit()),
+                          key=lambda d: int(d.name[1:]), reverse=True)
+        path = next((d / "trace.jsonl" for d in versions if (d / "trace.jsonl").exists()), None)
     events = _trace_events(path) if path else []
     if not events:
         if meta.get("latest") is not None:
