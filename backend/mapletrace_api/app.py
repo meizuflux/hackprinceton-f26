@@ -493,10 +493,11 @@ def _parsed_board(path: Path, identity: tuple) -> dict:
     return _read_json(path)
 
 
-def _board_data(path: Path) -> dict:
+def _board_data(path: Path, section: str | None = None):
     stat = path.stat()
+    board = _parsed_board(path.resolve(), (stat.st_ino, stat.st_size, stat.st_mtime_ns))
     # Never hand a shared mutable object to a response builder.
-    return copy.deepcopy(_parsed_board(path.resolve(), (stat.st_ino, stat.st_size, stat.st_mtime_ns)))
+    return copy.deepcopy(board if section is None else board.get(section, []))
 
 
 def _board(case_id: str) -> dict:
@@ -617,12 +618,10 @@ async def upload(request: Request, background: BackgroundTasks, file: UploadFile
         shutil.rmtree(case_dir, ignore_errors=True)  # a rejected upload leaves no empty case behind
         raise
     uploads = [{**info, "stored": "upload_1.zip"}]
+    job_id = uuid.uuid4().hex
     meta = {"caseId": case_id, "title": case_name or Path(file.filename or "case").stem, "created": _now(),
             "timezone": timezone_name, "llm": bool(llm), "analysis_mode": analysis_mode, "uploads": uploads,
-            "versions": [], "latest": None}
-    _write_json(case_dir / "case.json", meta)
-    job_id = uuid.uuid4().hex
-    meta["jobId"] = job_id
+            "versions": [], "latest": None, "jobId": job_id, "trace_job": {"id": job_id, "version": 1}}
     _write_json(case_dir / "case.json", meta)
     _job(job_id, status="processing", progress=0, stage="queued", message="Queued", caseId=case_id)
     background.add_task(_run_version, job_id, case_id, 1, None, uploads=list(uploads))
@@ -759,7 +758,8 @@ def list_cases():
 def latest_case():
     ready = [c for c in list_cases() if c["ready"]]
     if not ready:
-        raise ApiError(404, "no_cases", "no analysed case yet; POST /upload first")
+        hint = "open the demo case" if READ_ONLY or not ALLOW_UPLOADS else "upload a case or open the demo"
+        raise ApiError(404, "no_cases", f"no analysed case yet; {hint}")
     return _board(sorted(ready, key=lambda c: c["created"])[-1]["caseId"])
 
 
@@ -826,7 +826,7 @@ def view_evidence(case_id: str, evidence_id: str, locator: Optional[str] = None,
         excerpt = None
         if locator and (analysis_dir / "board.json").exists():
             sid = citation_id(_evidence_id(row), locator)
-            excerpt = next((s.get("excerpt") for s in _board_data(analysis_dir / "board.json").get("sources", [])
+            excerpt = next((s.get("excerpt") for s in _board_data(analysis_dir / "board.json", "sources")
                             if s.get("id") == sid), None)
         return viewer.build_view(con, ingest_dir, row, locator or None, offset, limit, excerpt)
     except viewer.ViewError as exc:
@@ -869,8 +869,7 @@ def get_records(case_id: str, evidenceId: Optional[str] = None, limit: int = 100
     if limit < 1 or limit > 500 or offset < 0:
         raise ApiError(400, "bad_paging", "limit must be 1-500 and offset >= 0")
     ingest_dir, analysis_dir = _latest_dirs(case_id)
-    board = _board_data(analysis_dir / "board.json")
-    source_ids = {s["id"] for s in board.get("sources", [])}
+    source_ids = {source["id"] for source in _board_data(analysis_dir / "board.json", "sources")}
     con = _ro(ingest_dir / "case.db")
     try:
         where, args = "", []
@@ -1088,15 +1087,16 @@ async def add_evidence(case_id: str, request: Request, background: BackgroundTas
     # needed for display: _combined_zip uses the stem only as the folder prefix inside the combined archive.
     stored = f"upload_{uuid.uuid4().hex[:12]}.zip"
     info = await _save_upload(file, case_dir / "uploads" / stored)
+    job_id = uuid.uuid4().hex
     with _lock:
         meta = _read_json(case_dir / "case.json")  # re-read: another request may have added evidence meanwhile
         previous = (str(case_dir / meta["versions"][meta["latest"]]["analysis_dir"])
                     if meta.get("latest") is not None else None)
         version = _allocate_version(meta)
         meta["uploads"].append({**info, "stored": stored})
+        meta["trace_job"] = {"id": job_id, "version": version}
         _write_json(case_dir / "case.json", meta)
         uploads = list(meta["uploads"])
-    job_id = uuid.uuid4().hex
     _job(job_id, status="processing", progress=0, stage="queued", message="Queued", caseId=case_id)
     background.add_task(_run_version, job_id, case_id, version, previous, uploads=uploads)
     return {"jobId": job_id, "caseId": case_id, "version": version}
@@ -1123,23 +1123,32 @@ def get_trace(case_id: str, after: str = "0"):
     except ValueError:
         raise ApiError(400, "bad_after", "after must be a non-negative integer")
     meta = _read_json(case_dir / "case.json")
-    path = None
-    if meta.get("latest") is not None:
+    latest = meta.get("latest")
+    trace_job = meta.get("trace_job")
+    if trace_job is None and latest is None and meta.get("jobId"):
+        trace_job = {"id": meta["jobId"], "version": 1}
+    job = None
+    if trace_job:
+        job_path = _jobs() / f"{trace_job['id']}.json"
+        try:
+            job = _read_json(job_path)
+        except FileNotFoundError:
+            job = {}
+    if trace_job and job is not None and (latest is None or job.get("status") != "ready"):
+        path = case_dir / "ingest" / f"v{trace_job['version']}" / "trace.jsonl"
+    elif latest is not None:
         version = meta["versions"][meta["latest"]]
-        candidate = case_dir / version["ingest_dir"] / "trace.jsonl"
-        if candidate.exists():
-            path = candidate
+        path = case_dir / version["ingest_dir"] / "trace.jsonl"
     else:
-        versions = sorted((d for d in (case_dir / "ingest").glob("v*") if d.name[1:].isdigit()),
-                          key=lambda d: int(d.name[1:]), reverse=True)
-        path = next((d / "trace.jsonl" for d in versions if (d / "trace.jsonl").exists()), None)
-    events = _trace_events(path) if path else []
+        path = None
+    try:
+        events = _trace_events(path) if path else []
+    except FileNotFoundError:
+        events = []
+    failed = bool(job and job.get("status") == "failed")
     if not events:
-        if meta.get("latest") is not None:
+        if latest is not None and (job is None or job.get("status") == "ready"):
             raise ApiError(404, "not_found", "this case has no run trace")
-        job = _jobs() / f"{meta['jobId']}.json" if meta.get("jobId") else None
-        failed = bool(job and job.exists() and _read_json(job).get("status") == "failed")
-        return {"status": "failed" if failed else "processing", "timing": "recorded", "events": [], "next": after_n}
     finished = next((e for e in reversed(events) if e["type"] == "run_finished"), None)
     started = next((e for e in events if e["type"] == "run_started"), {})
     if started.get("mode") == "live":
@@ -1148,8 +1157,12 @@ def get_trace(case_id: str, after: str = "0"):
         timing = "estimated" if any(e["type"] == "llm_call" and e.get("replayed") and e.get("durationSource") == "estimated"
                                     for e in events) else "recorded"
     fresh = [e for e in events if e["seq"] > after_n]
-    return {"status": finished["status"] if finished else "processing", "timing": timing, "events": fresh,
-            "next": fresh[-1]["seq"] if fresh else after_n}
+    run_status = "failed" if failed else finished["status"] if finished else "processing"
+    result = {"status": run_status, "timing": timing, "events": fresh,
+              "next": fresh[-1]["seq"] if fresh else after_n}
+    if run_status == "failed":
+        result["message"] = PUBLIC_JOB_FAILURE
+    return result
 
 
 @app.get("/cases/{case_id}/{section}")

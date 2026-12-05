@@ -85,6 +85,30 @@ def test_trace_uses_latest_published_version(uploaded):
     assert client.get(f"/cases/{case_id}/trace").json()["status"] == "ready"
 
 
+@pytest.mark.parametrize("has_events", [True, False])
+def test_trace_follows_active_job_and_sanitizes_failure(uploaded, has_events):
+    appmod, client, case_id = uploaded
+    root = appmod._cases() / case_id
+    case_path = root / "case.json"
+    meta = appmod._read_json(case_path)
+    job_id = "b" * 32
+    appmod._write_json(case_path, {**meta, "trace_job": {"id": job_id, "version": 2}})
+    appmod._job(job_id, status="processing")
+    if has_events:
+        active = root / "ingest" / "v2"
+        active.mkdir()
+        (active / "trace.jsonl").write_text('{"seq":1,"type":"run_started","mode":"live"}\n')
+
+    processing = client.get(f"/cases/{case_id}/trace").json()
+    assert processing["status"] == "processing"
+    assert len(processing["events"]) == int(has_events)
+    assert processing["timing"] == ("live" if has_events else "recorded")
+
+    appmod._job(job_id, status="failed", message="private /filesystem/path")
+    failed = client.get(f"/cases/{case_id}/trace").json()
+    assert failed["status"] == "failed" and failed["message"] == appmod.PUBLIC_JOB_FAILURE
+
+
 def test_readiness_checks_data_and_snapshot(api, tmp_path, monkeypatch):
     appmod, client = api
     appmod.READ_ONLY = True
