@@ -19,6 +19,7 @@ import {
   type Node,
   type Edge,
 } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
 import { Focus, Network, Search, X } from "lucide-react";
 import type { CaseData, EvidenceEdge } from "../api/types";
 import { CanvasMinimap, ZoomReadout, nodeSize } from "./CanvasMinimap";
@@ -31,6 +32,7 @@ import {
   ZoomLevelWatcher,
   cardWording,
   createReuse,
+  nextSearchIndex,
   searchText,
   threadLayout,
   useHoverLabels,
@@ -217,6 +219,7 @@ function BoardCanvas({
   );
   const [returnMode, setReturnMode] = useState<ReviewReturnMode>("analysis");
   const [search, setSearch] = useState("");
+  const [searchIndex, setSearchIndex] = useState(0);
   const dockRef = useRef<HTMLElement>(null);
   const analysisRef = useRef<HTMLElement>(null);
   const previousDockMode = useRef(dockMode);
@@ -700,6 +703,8 @@ function BoardCanvas({
             certainty: source.certainty,
             origin: source.origin,
             stage: source.stage,
+            media: source.media,
+            caseId: data.id,
             gapId: source.gapId,
             width: n.width ?? STORY_CARD.width,
             height: n.height ?? STORY_CARD.height,
@@ -1012,13 +1017,28 @@ function BoardCanvas({
                   ref={searchRef}
                   aria-label="Find evidence"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setSearchIndex(0);
+                  }}
                   onKeyDown={(e) => {
-                    // Enter brings matches folded into story groups onto the board.
-                    if (e.key !== "Enter" || !hiddenMatches.length) return;
-                    const ids = hiddenMatches.slice(0, 12);
-                    revealCards(ids);
-                    fitCards(ids, 120);
+                    if (e.key !== "Enter") return;
+                    // Enter first brings matches folded into story groups onto the board,
+                    // then cycles through visible matches (Shift+Enter cycles backwards).
+                    if (hiddenMatches.length) {
+                      const ids = hiddenMatches.slice(0, 12);
+                      revealCards(ids);
+                      fitCards(ids, 120);
+                      setSearchIndex(0);
+                      return;
+                    }
+                    if (!matchingNodes.length) return;
+                    const index = searchIndex % matchingNodes.length;
+                    const target = matchingNodes[index];
+                    focusTarget([target.id]);
+                    setSearchIndex(
+                      nextSearchIndex(index, matchingNodes.length, e.shiftKey),
+                    );
                   }}
                   placeholder="Find a pin…"
                 />
@@ -1028,6 +1048,7 @@ function BoardCanvas({
                     aria-label="Clear evidence search"
                     onClick={() => {
                       setSearch("");
+                      setSearchIndex(0);
                       searchRef.current?.focus();
                     }}
                   >

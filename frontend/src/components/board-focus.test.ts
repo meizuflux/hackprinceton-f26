@@ -6,6 +6,7 @@ import {
   getNodesForSelection,
   getNodesForTab,
 } from "./board-focus";
+import { nextSearchIndex } from "./board-render";
 
 describe("board-focus helpers", () => {
   it("resolves nodes with gaps when focusing gaps tab", () => {
@@ -76,5 +77,13 @@ describe("board-focus helpers", () => {
     expect(multi.maxZoom).toBe(1.05);
     expect(multi.minZoom).toBe(0.65);
     expect(multi.padding.right).toBe("440px");
+  });
+
+  it("cycles search match indices forward and backward with wrap-around", () => {
+    expect(nextSearchIndex(0, 3)).toBe(1);
+    expect(nextSearchIndex(2, 3)).toBe(0);
+    expect(nextSearchIndex(0, 3, true)).toBe(2);
+    expect(nextSearchIndex(2, 3, true)).toBe(1);
+    expect(nextSearchIndex(0, 0)).toBe(0);
   });
 });
