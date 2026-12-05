@@ -21,7 +21,8 @@ import {
 import { cardIcons, kindWord } from "./EvidenceNode";
 import { cardKind, markedOrigin, originMarks } from "./board-colors";
 import { OriginBadge } from "./OriginBadge";
-import type { Origin } from "../api/types";
+import type { MediaInfo, Origin } from "../api/types";
+import { MediaFrame } from "./MediaFrame";
 import { formatCaseTime } from "./presentation";
 import { paperOutline } from "./paper-note";
 import "./story-board.css";
@@ -53,6 +54,8 @@ export type StoryCardData = {
   time?: string;
   timeZone?: string;
   certainty?: string;
+  media?: MediaInfo;
+  caseId?: string;
   gapId?: string;
   width: number;
   height: number;
@@ -207,24 +210,34 @@ export const StoryCardNode = memo(function StoryCardNode({
               <OriginBadge origin={data.origin} stage={data.stage} />
             </span>
           </span>
-          <span
-            className="story-card-title"
-            title={
-              data.rawLabel
-                ? `${title} (record label: ${data.rawLabel})`
-                : title
-            }
-          >
-            {data.labelOrigin === "llm" && (
-              <span
-                className="pin-llm-title"
-                title="Readable title written by an LLM (inferred)"
-              >
-                <Sparkles size={10} strokeWidth={2.4} aria-hidden="true" />
-                <span className="sr-only">Title inferred by an LLM. </span>
-              </span>
+          <span className="story-card-title-row">
+            <span
+              className="story-card-title"
+              title={
+                data.rawLabel
+                  ? `${title} (record label: ${data.rawLabel})`
+                  : title
+              }
+            >
+              {data.labelOrigin === "llm" && (
+                <span
+                  className="pin-llm-title"
+                  title="Readable title written by an LLM (inferred)"
+                >
+                  <Sparkles size={10} strokeWidth={2.4} aria-hidden="true" />
+                  <span className="sr-only">Title inferred by an LLM. </span>
+                </span>
+              )}
+              {breakableTitle(title)}
+            </span>
+            {!data.expanded && data.media && (
+              <MediaFrame
+                media={data.media}
+                caseId={data.caseId}
+                label={data.label}
+                compact
+              />
             )}
-            {breakableTitle(title)}
           </span>
           {!data.expanded && (
             <span className="story-card-meta">
@@ -234,6 +247,13 @@ export const StoryCardNode = memo(function StoryCardNode({
         </button>
         {data.expanded && (
           <div className="story-card-body nodrag nopan nowheel">
+            {data.media && (
+              <MediaFrame
+                media={data.media}
+                caseId={data.caseId}
+                label={data.label}
+              />
+            )}
             {data.rawLabel && (
               <p
                 className="story-card-raw"

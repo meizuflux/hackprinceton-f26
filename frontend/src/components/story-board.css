@@ -98,6 +98,52 @@
 .story-card-type .pin-kind-chip {
   white-space: nowrap;
 }
+.story-card-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.story-card-thumb {
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 30px;
+  overflow: hidden;
+  border: 2px solid #fffdf6;
+  border-radius: 2px;
+  background: #2b2d2a;
+  box-shadow: 0 1px 2px #3d302840;
+}
+.story-card-thumb img,
+.story-card-thumb video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.story-card-thumb-missing {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #e4e0d3;
+  color: #4d5043;
+}
+.story-card-thumb-play {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #1f2320bf;
+  color: #faf8f1;
+}
 .story-card-title {
   font:
     400 17.5px/1.15 "Excalifont",
