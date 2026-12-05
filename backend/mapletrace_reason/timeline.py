@@ -4,8 +4,9 @@ missing periods and conflicts made explicit rather than hidden."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from statistics import median
+from typing import cast
 
 from .analytics import Context, case_tz
 from .model import Item, stable_key
@@ -50,7 +51,8 @@ def _reasons(r: Record, tz: str) -> list[str]:
 
 def focus_windows(episodes: list[Item], pad_hours: int = 6):
     from .store import parse_ts
-    return [(parse_ts(e.data["start"]) - timedelta(hours=pad_hours), parse_ts(e.data["end"]) + timedelta(hours=pad_hours), e)
+    return [(cast(datetime, parse_ts(e.data["start"])) - timedelta(hours=pad_hours),
+             cast(datetime, parse_ts(e.data["end"])) + timedelta(hours=pad_hours), e)
             for e in episodes]
 
 
@@ -113,7 +115,8 @@ def missing_periods(ctx: Context, episodes: list[Item]) -> list[Item]:
         for pid in ep.data.get("persons", []):
             if case.etype(pid) != "person":
                 continue
-            spans = sorted(((r.start or r.ts), max(r.end or r.ts, r.ts)) for r in case.timed
+            spans = sorted(((cast(datetime, r.start or r.ts)),
+                            max(cast(datetime, r.end or r.ts), cast(datetime, r.ts))) for r in case.timed
                            if (r.end or r.ts) >= ws2 and (r.start or r.ts) <= we2 and r.reliability == "recorded"
                            and any(p == pid for p, _, _ in ctx.persons_for(r)))
             holes, cursor = [], ws2
@@ -139,7 +142,7 @@ def timeline_entries(ctx: Context, record_ids: set[int], conflicts: dict[int, li
     case = ctx.case
     tzname = case.info.get("assumed_timezone", "UTC")
     recs = sorted((case.records[r] for r in record_ids if r in case.records and (case.records[r].ts or case.records[r].start)),
-                  key=lambda r: r.ts or r.start)
+                  key=lambda r: cast(datetime, r.ts or r.start))
     out = []
     for r in recs[:limit]:
         reasons = _reasons(r, tzname)
@@ -155,7 +158,7 @@ def source_coverage(ctx: Context) -> dict:
     case = ctx.case
     cov = {}
     for fid, f in case.files.items():
-        ts = [r.ts for r in case.timed if r.file_id == fid]
+        ts = [cast(datetime, r.ts) for r in case.timed if r.file_id == fid]
         if ts:
             cov[f["original_path"]] = {"first": iso(min(ts)), "last": iso(max(ts)), "records": len(ts),
                                        "type": f["evidence_type"]}

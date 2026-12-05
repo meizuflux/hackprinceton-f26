@@ -18,7 +18,7 @@ import re
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal, Optional, cast
 
 from pydantic import BaseModel, Field
 
@@ -217,7 +217,7 @@ class LLMRun:
             if r.type == "statement_claim" or (r.type == "interview_turn" and r.attrs.get("speaker_role") == "interviewee"):
                 by_file.setdefault(r.file_id, []).append(r)
         model = self.chat().with_structured_output(ExtractedClaims, method="json_schema")
-        ep_day = parse_ts(episodes[0].data["start"]).astimezone(tz) if episodes else None
+        ep_day = cast(datetime, parse_ts(episodes[0].data["start"])).astimezone(tz) if episodes else None
         out = []
         self._extracting = True
         for fid, recs in by_file.items():
@@ -332,14 +332,14 @@ class LLMRun:
         return {**reads, "record_insight": record_insight, "answer_question": answer_question}
 
     def investigate(self, R, verdicts) -> list[Item]:
-        from deepagents import create_deep_agent
+        from deepagents import SubAgent, create_deep_agent
         case = self.case
         tz = case_tz(case)
         created: list[Item] = []
         max_insights = int(self.cfg.get("max_insights", 5))
         t = self.build_tools(R, verdicts, created)
-        verifier = {"name": "verifier", "description": "Checks that each cited record supports a statement.",
-                    "system_prompt": VERIFIER_PROMPT, "tools": [t["get_record"]], "model": self.chat(verifier=True)}
+        verifier: SubAgent = {"name": "verifier", "description": "Checks that each cited record supports a statement.",
+                              "system_prompt": VERIFIER_PROMPT, "tools": [t["get_record"]], "model": self.chat(verifier=True)}
         agent = create_deep_agent(model=self.chat(), tools=list(t.values()),
                                   system_prompt=INVESTIGATOR_PROMPT.format(max_insights=max_insights),
                                   subagents=[verifier], name="mapletrace-investigator")

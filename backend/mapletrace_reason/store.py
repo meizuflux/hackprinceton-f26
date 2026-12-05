@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import cached_property
 from pathlib import Path
+from typing import cast
 
 from mapletrace_ingest.privacy import PROTECTED_KEYS as PROTECTED_KEYS
 _PLACE_KEYS = ("place", "door", "checkpoint", "zone", "room", "location", "computer", "host", "cabinet_id",
@@ -195,7 +196,8 @@ class Case:
 
     @cached_property
     def timed(self) -> list[Record]:
-        return sorted((r for r in self.records.values() if r.ts and r.duplicate_of is None), key=lambda r: r.ts)
+        return sorted((r for r in self.records.values() if r.ts and r.duplicate_of is None),
+                      key=lambda r: cast(datetime, r.ts))
 
     # ------------------------------------------------------------ citations
     @cached_property

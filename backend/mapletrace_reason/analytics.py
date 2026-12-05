@@ -9,7 +9,8 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import cast
 
 from .model import Item, stable_key
 from .store import Case, Record, haversine_m, iso
@@ -147,7 +148,7 @@ def colocation(ctx: Context, min_days: int = 2) -> list[Item]:
             except (TypeError, ValueError):
                 pass
         start = r.start or r.ts
-        end = r.end if (r.end and r.end > start) else start
+        end = r.end if (r.end and start and r.end > start) else start
         pts[subj].append((start, end, r.lat, r.lon, radius or 50.0, r.id))
     subjects = [s for s, p in pts.items() if len(p) >= 3]
     items = []
@@ -493,9 +494,10 @@ def key_episodes(ctx: Context, findings: list[Item], top: int = 3) -> list[Item]
     for c in scored:
         start, end = c[0][0] - timedelta(minutes=30), c[-1][0] + timedelta(minutes=30)
         rids = [rid for _, f in c for rid in f.data.get("record_ids", [])]
-        conflicts_t = [case.records[f.data["record_ids"][0]].ts for _, f in c if "two places" in f.title]
+        conflicts_t = [cast(datetime, case.records[f.data["record_ids"][0]].ts)
+                       for _, f in c if "two places" in f.title]
         def key_rank(f):
-            t = case.records[f.data["record_ids"][0]].ts
+            t = cast(datetime, case.records[f.data["record_ids"][0]].ts)
             near_conflict = any(abs((t - ct).total_seconds()) <= 600 for ct in conflicts_t) and "two places" not in f.title
             return (not near_conflict, -f.data.get("severity", f.score))
         ranked_f = sorted((f for _, f in c), key=key_rank)
@@ -514,7 +516,8 @@ def key_episodes(ctx: Context, findings: list[Item], top: int = 3) -> list[Item]
         persons = sorted({p for r in rids for p, _, _ in ctx.persons_for(case.records[r])})
         items.append(Item(
             "episode", stable_key("episode", iso(c[0][0])),
-            f"Key event {key_rec.ts.astimezone(tz):%a %d %b %H:%M}" + (f" at {case.place_name(places[0])}" if places else ""),
+            f"Key event {cast(datetime, key_rec.ts).astimezone(tz):%a %d %b %H:%M}"
+            + (f" at {case.place_name(places[0])}" if places else ""),
             f"{len(c)} unusual records between {start.astimezone(tz):%H:%M} and {end.astimezone(tz):%H:%M}"
             + (f" involving {', '.join(case.place_name(pl) for pl in places[:4])}" if places else "") + ".",
             certainty="observed", score=round(weight(c), 2),

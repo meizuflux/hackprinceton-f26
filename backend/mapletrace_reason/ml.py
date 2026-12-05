@@ -103,7 +103,7 @@ def place_clusters(ctx: Context, min_points: int = 20) -> list[Item]:
         if not clusters:
             continue
         all_weekdays = {r.ts.astimezone(tz).date() for r in recs if r.ts.astimezone(tz).weekday() < 5}
-        stats = []
+        stats: list[dict] = []
         for lab, rs in clusters.items():
             local = [r.ts.astimezone(tz) for r in rs]
             days = {t.date() for t in local}

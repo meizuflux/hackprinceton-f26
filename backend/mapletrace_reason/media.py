@@ -12,6 +12,8 @@ import mimetypes
 import posixpath
 import re
 from collections import defaultdict
+from datetime import datetime
+from typing import cast
 
 from .store import haversine_m
 
@@ -288,7 +290,7 @@ def _directory_links(case, R, nodes: dict, cards: list, exports: dict, edge, src
         # same_place_time: an event recorded on the camera's floor while the clip runs ("same place, nearby time")
         if not (cam and cam.floor and cam.floor.lower() != "all" and m["captured_utc"] and m["duration_s"]):
             continue
-        t0 = parse_ts(m["captured_utc"])
+        t0 = cast(datetime, parse_ts(m["captured_utc"]))
         start, end = t0.timestamp() - CLIP_SLACK_S, t0.timestamp() + float(m["duration_s"]) + CLIP_SLACK_S
         for enid, recs in events:
             for r in recs:

@@ -20,9 +20,13 @@ import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 from .labels import MAX_LABEL, needs_label
 from .vision import VisionCache
+
+if TYPE_CHECKING:
+    from .models import ModelSpec
 
 DEFAULT_MODEL = "claude-haiku-5-5"
 MAX_SUMMARY = 300
@@ -80,7 +84,7 @@ def parse_reply(text: str, source_text: str) -> dict | None:
 class ModelLabeler:
     """`label(text) -> (reply, usage_metadata dict)`. Tests inject an object with the same method."""
 
-    def __init__(self, model: str):
+    def __init__(self, model: str | ModelSpec):
         from .models import make_model
         self.model = make_model(model, max_tokens=400, timeout=60)
 
@@ -117,7 +121,7 @@ def run(case, board: dict, cfg: dict, trace=None, audit=None) -> dict | None:
         text = card_input(n, sources)
         prompt = f"{PROMPT}\n\nCard data:\n{text}"
         key = request_key(text, PROMPT, model)
-        row = cache.get(key)
+        row: dict[str, Any] | None = cache.get(key)
         replayed = row is not None
         if row is None:
             cache.misses += 1

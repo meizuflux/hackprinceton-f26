@@ -27,6 +27,7 @@ import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from .media import media_rows
 
@@ -88,7 +89,7 @@ def to_jpeg(raw: bytes) -> bytes:
     from PIL import Image
     with Image.open(io.BytesIO(raw)) as im:
         im = im.convert("RGB")
-        im.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+        im.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
         out = io.BytesIO()
         im.save(out, "JPEG", quality=JPEG_QUALITY, optimize=False)
         return out.getvalue()
@@ -176,7 +177,7 @@ def run(case, cfg: dict, trace=None, audit=None) -> tuple[dict, dict]:
         for t in frame_times(m):
             prompt = prompt_for(t)
             key = request_key(m["sha256"], t, prompt, model)
-            row = cache.get(key)
+            row: dict[str, Any] | None = cache.get(key)
             replayed = row is not None
             if row is None:
                 cache.misses += 1
