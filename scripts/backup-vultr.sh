@@ -13,9 +13,25 @@ container=$(compose ps -q backend)
 mkdir -p /opt/mapletrace/backup-tmp
 archive=$(mktemp /opt/mapletrace/backup-tmp/mapletrace-XXXXXXXX.tar.gz)
 restart_needed=no
+restore_backend() {
+    compose start backend || return 1
+    restart_needed=no
+    domain=$(compose exec -T frontend printenv MAPLETRACE_DOMAIN) || return 1
+    [ -n "$domain" ] || return 1
+    attempt=0
+    until curl -fsS --max-time 5 --resolve "$domain:443:127.0.0.1" "https://$domain/health" >/dev/null &&
+          curl -fsS --max-time 5 --resolve "$domain:443:127.0.0.1" "https://$domain/api/health" >/dev/null; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 30 ]; then
+            echo 'HTTPS health checks did not recover after the backup' >&2
+            return 1
+        fi
+        sleep 2
+    done
+}
 cleanup() {
     if [ "$restart_needed" = yes ]; then
-        compose start backend || echo 'ERROR: failed to restart backend; intervention required' >&2
+        restore_backend || echo 'ERROR: failed to restore backend health; intervention required' >&2
     fi
     rm -f "$archive"
 }
@@ -24,8 +40,7 @@ trap 'exit 1' HUP INT TERM
 restart_needed=yes
 compose stop -t 60 backend
 tar -czf "$archive" -C /mnt/mapletrace-data/mapletrace .
-compose start backend
-restart_needed=no
+restore_backend
 bucket=$(cat /opt/mapletrace/backup-bucket)
 # Unique object names preserve older copies; retention is managed in the bucket.
 name="mapletrace-$(date -u +%Y%m%dT%H%M%SZ)-$(basename "$archive")"

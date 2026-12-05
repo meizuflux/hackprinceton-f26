@@ -2,7 +2,7 @@
 Description=Daily MapleTrace case-data backup
 
 [Timer]
-OnCalendar=*-*-* 03:30:00 UTC
+OnCalendar=*-*-* 08:30:00 UTC
 Persistent=true
 
 [Install]
