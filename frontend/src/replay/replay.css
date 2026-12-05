@@ -242,6 +242,21 @@
 @media (max-width: 900px) {
   .replay-hud {
     width: min(340px, calc(100% - 86px));
+    top: calc(var(--topbar-clearance-y, 68px) + 48px);
+    max-height: calc(100% - var(--topbar-clearance-y, 68px) - 238px);
+  }
+}
+@media (max-width: 700px) {
+  .replay-hud {
+    top: calc(var(--topbar-clearance-y, 68px) + 92px);
+    max-height: calc(100% - var(--topbar-clearance-y, 68px) - 282px);
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1440px) {
+  .case-board-panel:has(.review-dock.is-open) .replay-hud {
+    top: calc(var(--topbar-clearance-y, 68px) + 48px);
+    max-height: calc(100% - var(--topbar-clearance-y, 68px) - 238px);
   }
 }
 

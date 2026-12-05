@@ -2,6 +2,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   FolderOpen,
+  LoaderCircle,
   Plus,
   RotateCw,
   Search,
@@ -27,6 +28,7 @@ export function ProjectManager({
   projects,
   projectsError,
   projectsRetrying = false,
+  projectsLoading = false,
   onRetryProjects,
   persistent = false,
   navigate,
@@ -39,6 +41,7 @@ export function ProjectManager({
   /** The case service rejected the project list; show a retry instead of an empty list. */
   projectsError?: string;
   projectsRetrying?: boolean;
+  projectsLoading?: boolean;
   onRetryProjects?: () => void;
   /** True when cases come from the backend rather than session state. */
   persistent?: boolean;
@@ -57,7 +60,11 @@ export function ProjectManager({
     !!demoCaseId && projects.some((project) => project.caseId === demoCaseId);
   // The empty live project list already offers the demo action; avoid duplicating it below.
   const demoInEmptyState =
-    !UPLOADS_ENABLED && persistent && projects.length === 0 && !projectsError;
+    !UPLOADS_ENABLED &&
+    persistent &&
+    projects.length === 0 &&
+    !projectsError &&
+    !projectsLoading;
   const showDemo = !hasFictionalCase && !demoInEmptyState;
 
   return (
@@ -87,12 +94,22 @@ export function ProjectManager({
             </p>
           </div>
           {UPLOADS_ENABLED ? (
-            <button
-              className="button button-primary"
-              onClick={() => navigate("/projects/new")}
-            >
-              <Plus size={17} aria-hidden="true" /> New project
-            </button>
+            <div className="project-new-off">
+              <button
+                className="button button-primary"
+                aria-describedby={
+                  persistent ? undefined : "project-upload-note"
+                }
+                onClick={() => navigate("/projects/new")}
+              >
+                <Plus size={17} aria-hidden="true" /> New project
+              </button>
+              {!persistent && (
+                <span id="project-upload-note">
+                  In mock mode, ZIP contents are never read.
+                </span>
+              )}
+            </div>
           ) : (
             <div className="project-new-off">
               <button
@@ -112,7 +129,9 @@ export function ProjectManager({
           <h2>
             Your projects{" "}
             <span>
-              {projectsError && projects.length === 0 ? "—" : projects.length}
+              {(projectsError || projectsLoading) && projects.length === 0
+                ? "—"
+                : projects.length}
             </span>
           </h2>
           <label className="project-search">
@@ -135,6 +154,17 @@ export function ProjectManager({
             )}
           </label>
         </div>
+
+        {projectsLoading && projects.length === 0 && !projectsError && (
+          <p
+            className="project-no-results project-loading"
+            role="status"
+            aria-live="polite"
+          >
+            <LoaderCircle size={15} className="spin" aria-hidden="true" />
+            Loading projects…
+          </p>
+        )}
 
         {projectsError && (
           <div className="project-status" role="alert">
@@ -162,6 +192,7 @@ export function ProjectManager({
               <button
                 className="project-card"
                 key={project.caseId}
+                disabled={opening}
                 onClick={() =>
                   navigate(`/cases/${encodeURIComponent(project.caseId)}`)
                 }
@@ -192,7 +223,7 @@ export function ProjectManager({
           </div>
         ) : projects.length > 0 ? (
           <p className="project-no-results">No projects match “{search}”.</p>
-        ) : projectsError ? null : (
+        ) : projectsError || projectsLoading ? null : (
           <section className="project-empty">
             <h2>No projects yet</h2>
             <p>
@@ -200,7 +231,7 @@ export function ProjectManager({
                 ? "Open the fictional Kestrel case to explore a finished analysis."
                 : persistent
                   ? "Select New project to upload a ZIP of case evidence."
-                  : "Select New project to choose a ZIP, or open the fictional case below."}
+                  : "Select New project to simulate opening a case ZIP."}
             </p>
             {!UPLOADS_ENABLED && persistent && (
               <button

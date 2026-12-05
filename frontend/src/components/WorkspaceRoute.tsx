@@ -43,8 +43,9 @@ export function WorkspaceRoute({
   return (
     <div className="app-shell">
       {(route.kind !== "case" ||
-        (!data && !notReady && opening) ||
-        notFound) && (
+        opening ||
+        notFound ||
+        (!!error && !notReady)) && (
         <WorkspaceNavigation
           navigate={navigate}
           projects={projects}
@@ -73,9 +74,17 @@ export function WorkspaceRoute({
           <div className="center-state">
             <h2>Couldn’t load the case</h2>
             <p>{error.message}</p>
-            <button className="button button-primary" onClick={onRetry}>
-              Try again
-            </button>
+            <div className="center-state-actions">
+              <button className="button button-primary" onClick={onRetry}>
+                Try again
+              </button>
+              <button
+                className="button button-secondary"
+                onClick={() => navigate("/projects")}
+              >
+                Back to projects
+              </button>
+            </div>
           </div>
         ) : (
           <ErrorBoundary
@@ -101,9 +110,17 @@ export function WorkspaceRoute({
               fallback={
                 <div className="center-state">
                   <h2>This case is still being analysed</h2>
-                  <button className="button button-primary" onClick={onRetry}>
-                    Check again
-                  </button>
+                  <div className="center-state-actions">
+                    <button className="button button-primary" onClick={onRetry}>
+                      Check again
+                    </button>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => navigate("/projects")}
+                    >
+                      Back to projects
+                    </button>
+                  </div>
                 </div>
               }
             >
@@ -111,6 +128,7 @@ export function WorkspaceRoute({
                 <CaseWorkspace
                   key={route.caseId}
                   data={shown}
+                  caseReady={context.caseReady}
                   view={route.view ?? "board"}
                   sourceId={route.sourceId}
                   insightsTab={route.insightsTab}
@@ -127,6 +145,7 @@ export function WorkspaceRoute({
                     key={context.growing ? "replay-growing" : "settled"}
                     layoutData={context.layoutData}
                     growing={context.growing}
+                    caseReady={context.caseReady}
                     hud={context.hud}
                     data={shown}
                     active={!route.view}

@@ -28,6 +28,7 @@ import "./replay.css";
 const FEED_LIMIT = 60;
 
 function timingLabel(replay: ReplayState) {
+  if (!replay.timing) return "timing unavailable";
   if (replay.timing === "live") return "live timing";
   if (replay.timing === "estimated") return "estimated (from token counts)";
   return "recorded";
@@ -50,7 +51,13 @@ function paceNote(pace: Pace | undefined, speed: number): string {
 }
 
 /** Floating run panel on the mind map: phases, counters, cost and an event feed. */
-export function ReplayHud({ replay }: { replay: ReplayState }) {
+export function ReplayHud({
+  replay,
+  onProjects,
+}: {
+  replay: ReplayState;
+  onProjects?: () => void;
+}) {
   // A finished run opens as the compact "Run summary" chip so it never crowds the board; it stays open while a run
   // plays, and can always be expanded.
   const [expanded, setExpanded] = useState(
@@ -88,7 +95,7 @@ export function ReplayHud({ replay }: { replay: ReplayState }) {
 
   const summary = replay.failed
     ? "run failed"
-    : `${formatCost(p.costUsd)} · ${formatDuration(replay.endMs)}`;
+    : `${formatCost(p.costUsd)}${replay.timing ? ` · ${formatDuration(replay.endMs)}` : ""}`;
   if (!open) {
     return (
       <button
@@ -157,7 +164,24 @@ export function ReplayHud({ replay }: { replay: ReplayState }) {
             {replay.failureMessage ??
               "The latest analysis failed before it finished. Any board shown is from the last published run; the event feed below is partial."}
           </p>
-          <a href="/projects">Back to projects</a>
+          <a
+            href="/projects"
+            onClick={(event) => {
+              if (
+                !onProjects ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.button !== 0
+              )
+                return;
+              event.preventDefault();
+              onProjects();
+            }}
+          >
+            Back to projects
+          </a>
         </div>
       )}
 
@@ -165,10 +189,14 @@ export function ReplayHud({ replay }: { replay: ReplayState }) {
         <p className="replay-clock">
           Running now · {formatDuration(replay.clockMs)} elapsed
         </p>
+      ) : replay.loading && !replay.timing ? (
+        <p className="replay-clock">Loading run trace…</p>
+      ) : !replay.timing ? (
+        <p className="replay-clock">Run timing is unavailable.</p>
       ) : (
         <>
           <p className="replay-clock">
-            Recorded run {formatDuration(replay.endMs)} ·{" "}
+            Run {formatDuration(replay.endMs)} ·{" "}
             {replay.finished ? "finished" : `playing at ${replay.speed}×`}
             <br />
             {!replay.finished && (

@@ -35,6 +35,20 @@ const centreOf = (node: {
   y: node.position.y + (node.height ?? 0) / 2,
 });
 
+/** Decides whether an async case update changed the story structure and whether view mode should switch. */
+export function resolveStoryTransition(
+  previousKey: string,
+  nextKey: string,
+  hasStory: boolean,
+): { changed: boolean; nextViewMode?: "story" | "full" } {
+  if (previousKey === nextKey) return { changed: false };
+  if (!hasStory) return { changed: true, nextViewMode: "full" };
+  return {
+    changed: true,
+    nextViewMode: previousKey.startsWith("[null") ? "story" : undefined,
+  };
+}
+
 /** Owns the story view's card positions, expansion and folded groups. */
 export function useStoryBoard({
   data,
@@ -54,6 +68,15 @@ export function useStoryBoard({
     () =>
       story ? buildStoryGroups(data.nodes, data.edges, story.nodeIds) : [],
     [data, story],
+  );
+  const storyStateKey = useMemo(
+    () =>
+      JSON.stringify([
+        story?.centerId ?? null,
+        story?.nodeIds ?? [],
+        groups.map((group) => [group.id, group.memberIds]),
+      ]),
+    [story, groups],
   );
   const groupById = useMemo(
     () => new Map(groups.map((group) => [group.id, group])),
@@ -102,6 +125,20 @@ export function useStoryBoard({
   );
   const [storyNodes, setStoryNodes] =
     useNodesState<Node<StoryNodeState>>(initialStoryNodes);
+  const previousStoryKey = useRef(storyStateKey);
+  useEffect(() => {
+    const transition = resolveStoryTransition(
+      previousStoryKey.current,
+      storyStateKey,
+      story !== null,
+    );
+    if (!transition.changed) return;
+    previousStoryKey.current = storyStateKey;
+    window.clearTimeout(arrivalTimer.current);
+    setStoryNodes(initialStoryNodes);
+    setExpandedId(null);
+    if (transition.nextViewMode) setViewMode(transition.nextViewMode);
+  }, [storyStateKey, story, initialStoryNodes, setStoryNodes]);
   const storyNodesRef = useRef(storyNodes);
   storyNodesRef.current = storyNodes;
   const expandedRef = useRef(expandedId);

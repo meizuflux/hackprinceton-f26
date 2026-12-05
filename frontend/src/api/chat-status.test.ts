@@ -25,4 +25,19 @@ describe("chat status with a configured backend", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
     await expect(chatApi.status("case-123")).rejects.toBe(abort);
   });
+
+  it("returns the mock unavailable status without fetching when no backend is configured outside test mode", async () => {
+    vi.stubEnv("MODE", "production");
+    vi.stubEnv("VITE_API_BASE_URL", "mock");
+    vi.stubEnv("VITE_CHAT_API_BASE_URL", "");
+    vi.resetModules();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { chatApi } = await import("./chat");
+    await expect(chatApi.status("case-123")).resolves.toEqual({
+      available: false,
+      reason: "Chat is unavailable for this fictional preview case.",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

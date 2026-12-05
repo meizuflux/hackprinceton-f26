@@ -12,6 +12,8 @@ export interface ReplayContext {
   hud: ReactNode;
   /** The board is filling in as the clock advances. */
   growing: boolean;
+  /** True after the backend has published the case data (including empty cases). */
+  caseReady: boolean;
 }
 
 /**
@@ -68,8 +70,12 @@ export function ReplayedCase({
     <>
       {children(shown, {
         layoutData: base,
-        hud: replay.mode === "none" ? null : <ReplayHud replay={replay} />,
+        hud:
+          replay.mode === "none" ? null : (
+            <ReplayHud replay={replay} onProjects={onProjects} />
+          ),
         growing: replay.filtering && !replay.finished,
+        caseReady: data !== undefined,
       })}
     </>
   );
