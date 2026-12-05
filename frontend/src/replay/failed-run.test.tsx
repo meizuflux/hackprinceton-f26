@@ -74,4 +74,46 @@ describe("failed run", () => {
     expect(html).toContain("replay-chip");
     expect(html).toContain("Run failed");
   });
+
+  it("renders unavailable timing cleanly without inventing a duration", () => {
+    const noTiming: ReplayState = {
+      ...failedReplay,
+      failed: false,
+      status: "ready",
+      timing: null,
+      loading: false,
+      finished: false,
+    };
+    const expanded = renderToStaticMarkup(<ReplayHud replay={noTiming} />);
+    expect(expanded).toContain("Timing: timing unavailable");
+    expect(expanded).toContain("Run timing is unavailable.");
+
+    const loading = renderToStaticMarkup(
+      <ReplayHud replay={{ ...noTiming, loading: true }} />,
+    );
+    expect(loading).toContain("Loading run trace…");
+
+    const chip = renderToStaticMarkup(
+      <ReplayHud replay={{ ...noTiming, finished: true }} />,
+    );
+    expect(chip).toContain("replay-chip");
+    expect(chip).not.toContain("0:00");
+  });
+
+  it("uses neutral Run copy for estimated finished runs", () => {
+    const html = renderToStaticMarkup(
+      <ReplayHud
+        replay={{
+          ...failedReplay,
+          failed: false,
+          status: "ready",
+          timing: "estimated",
+          endMs: 12_000,
+          finished: false,
+        }}
+      />,
+    );
+    expect(html).toContain("Run 0:12");
+    expect(html).not.toContain("Recorded run");
+  });
 });

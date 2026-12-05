@@ -60,6 +60,7 @@ export function CaseTitle({
 
 export function CaseWorkspace({
   data,
+  caseReady = true,
   projectName,
   view,
   sourceId,
@@ -70,6 +71,7 @@ export function CaseWorkspace({
   children,
 }: {
   data: CaseData;
+  caseReady?: boolean;
   projectName?: string;
   view: WorkspaceView;
   sourceId?: string;
@@ -159,7 +161,13 @@ export function CaseWorkspace({
       mutationObserver = new MutationObserver(() => {
         attachObserver();
       });
-      mutationObserver.observe(root, { childList: true, subtree: true });
+      const container =
+        view === "board" ? root.querySelector(".case-board-panel") : root;
+      if (container)
+        mutationObserver.observe(container, {
+          childList: true,
+          subtree: view === "board",
+        });
     }
 
     window.addEventListener("resize", updateClearance);
@@ -217,6 +225,7 @@ export function CaseWorkspace({
         onKeyDown={(event) => {
           if (event.key === "Escape" && toolbarExpanded) {
             event.preventDefault();
+            event.stopPropagation();
             setToolbarExpanded(false);
             toolbarToggle.current?.focus();
           }
@@ -382,6 +391,7 @@ export function CaseWorkspace({
         >
           <ChatPanel
             caseId={data.id}
+            availabilityReady={caseReady}
             onOpenSource={openSource}
             sourceIds={data.sources.map((source) => source.id)}
           />

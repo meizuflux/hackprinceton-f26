@@ -58,6 +58,17 @@ export function searchText(node: {
     .toLowerCase();
 }
 
+/** Next match index when cycling through board search results with Enter / Shift+Enter. */
+export function nextSearchIndex(
+  current: number,
+  total: number,
+  reverse = false,
+): number {
+  if (total <= 0) return 0;
+  const step = reverse ? -1 : 1;
+  return ((current % total) + total + step) % total;
+}
+
 /**
  * Returns `build()` for a key unless its inputs are shallow-equal to the
  * previous call's, in which case the previous object is returned, so memoized

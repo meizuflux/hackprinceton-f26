@@ -413,6 +413,8 @@
 }
 .chat-composer:focus-within {
   border-color: #7498bc;
+  outline: 2px solid var(--focus-ring, #8ed5ff);
+  outline-offset: 2px;
 }
 .chat-composer textarea {
   flex: 1;

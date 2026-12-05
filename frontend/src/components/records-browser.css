@@ -48,6 +48,8 @@
 }
 .records-search:focus-within {
   border-color: #517ba4;
+  outline: 2px solid var(--focus-ring, #8ed5ff);
+  outline-offset: 2px;
 }
 .records-file {
   padding: 8px 20px;

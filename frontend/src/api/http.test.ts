@@ -9,9 +9,9 @@ const json = (body: unknown, status = 200) =>
   });
 
 describe("adapter selection", () => {
-  it("defaults development to the proxied backend and other modes to the mock", () => {
+  it("defaults app builds to the proxied backend and tests to the mock", () => {
     expect(resolveApiBase(undefined, "development")).toBe("/api");
-    expect(resolveApiBase(undefined, "production")).toBeUndefined();
+    expect(resolveApiBase(undefined, "production")).toBe("/api");
     expect(resolveApiBase(undefined, "test")).toBeUndefined();
   });
 
@@ -180,5 +180,42 @@ describe("HTTP case adapter", () => {
     expect(url).toBe(
       "/api/cases/k-1/evidence/EV-103/view?locator=message_id%3D%3Ca%40b.example%3E&limit=2000",
     );
+  });
+
+  it("reads /health and respects server policy flags", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json({ llmLive: true })),
+    );
+    await expect(api.getHealth?.()).resolves.toEqual({ llmLive: true });
+
+    for (const policy of [
+      { readOnly: true, uploads: true, liveUploads: true },
+      { readOnly: false, uploads: false, liveUploads: true },
+      { readOnly: false, uploads: true, liveUploads: false },
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => json({ llmLive: true, policy })),
+      );
+      await expect(api.getHealth?.()).resolves.toEqual({ llmLive: false });
+    }
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          llmLive: true,
+          policy: { readOnly: false, uploads: true, liveUploads: true },
+        }),
+      ),
+    );
+    await expect(api.getHealth?.()).resolves.toEqual({ llmLive: true });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json(null)),
+    );
+    await expect(api.getHealth?.()).resolves.toEqual({ llmLive: false });
   });
 });

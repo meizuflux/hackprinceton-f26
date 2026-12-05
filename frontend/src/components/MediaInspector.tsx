@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ImageOff, Sparkles } from "lucide-react";
 import { api } from "../api/client";
 import type { EvidenceNode } from "../api/types";
@@ -9,7 +9,6 @@ import {
   formatFrameTime,
   mediaAlt,
   mediaDevice,
-  mediaKindLabel,
   mediaResolution,
 } from "./media-card";
 
@@ -42,9 +41,10 @@ export function MediaInspector({
   timeZone?: string;
 }) {
   const { media } = node;
-  const [failed, setFailed] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
   const url = api.evidenceFileUrl(caseId, media.evidenceId, { inline: true });
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [caseId, media.evidenceId, url]);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const device = mediaDevice(media);
   const resolution = mediaResolution(media);
   const duration = formatDuration(media.durationS);
@@ -87,7 +87,7 @@ export function MediaInspector({
             preload="metadata"
             onError={() => setFailed(true)}
           >
-            <a href={url}>Open the video</a>
+            <a href={url}>Open the original video</a>
           </video>
         ) : (
           <img
@@ -98,10 +98,22 @@ export function MediaInspector({
           />
         )
       ) : (
-        <p className="muted">
-          <ImageOff size={14} aria-hidden="true" /> The{" "}
-          {mediaKindLabel(media.kind).toLowerCase()} could not be loaded.
-        </p>
+        <div className="inspector-media-fallback" role="status">
+          <p className="muted">
+            <ImageOff size={14} aria-hidden="true" /> The{" "}
+            {media.kind === "video" ? "video" : "photo"} could not be loaded.
+          </p>
+          {url && (
+            <a
+              className="text-button inspector-media-link"
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open original file
+            </a>
+          )}
+        </div>
       )}
       <dl>
         {rows

@@ -145,8 +145,24 @@ export function createHttpApi(baseUrl: string): CaseApi {
     },
 
     async getHealth(): Promise<{ llmLive: boolean }> {
-      const health = await request<{ llmLive?: unknown }>("/health");
-      return { llmLive: health.llmLive === true };
+      const health = (await request<unknown>("/health")) as {
+        llmLive?: unknown;
+        policy?: {
+          readOnly?: unknown;
+          uploads?: unknown;
+          liveUploads?: unknown;
+        } | null;
+      } | null;
+      const policy =
+        health?.policy && typeof health.policy === "object"
+          ? health.policy
+          : undefined;
+      const policyAllowsLive =
+        !policy ||
+        (policy.readOnly !== true &&
+          policy.uploads !== false &&
+          policy.liveUploads !== false);
+      return { llmLive: health?.llmLive === true && policyAllowsLive };
     },
 
     getTrace(caseId: string, after = 0): Promise<TracePage> {

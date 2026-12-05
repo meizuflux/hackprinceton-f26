@@ -251,4 +251,51 @@ describe("chat API adapter", () => {
     ]);
     expect(reply.message.inference).toBe("maybe");
   });
+
+  it("maps offline failures and non-JSON responses to ChatRequestError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+    );
+    await expect(chatApi.send("case-123", "Question")).rejects.toMatchObject({
+      name: "ChatRequestError",
+      code: "unreachable",
+      message: "Failed to fetch",
+    });
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("")));
+    await expect(chatApi.send("case-123", "Question")).rejects.toMatchObject({
+      name: "ChatRequestError",
+      code: "unreachable",
+      message: "The chat service is unreachable.",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response("<html>502 Bad Gateway</html>", { status: 502 }),
+        ),
+    );
+    await expect(chatApi.send("case-123", "Question")).rejects.toMatchObject({
+      name: "ChatRequestError",
+      status: 502,
+      message: "Chat service returned 502.",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response("<html>not json</html>", { status: 200 }),
+        ),
+    );
+    await expect(chatApi.send("case-123", "Question")).rejects.toMatchObject({
+      name: "ChatRequestError",
+      code: "invalid_response",
+      status: 200,
+    });
+  });
 });
