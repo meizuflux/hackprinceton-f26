@@ -41,6 +41,7 @@ jobs:
       # (including a full Kestrel ingestion). No `make data-verify` here:
       # its ZIP hashes are platform-dependent.
       - run: make backend-install
+      - run: make backend-typecheck
       - run: make backend-test
 
   deploy-scripts:
