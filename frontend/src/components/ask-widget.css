@@ -130,6 +130,16 @@
 .ask-box input:focus {
   outline: none;
 }
+.ask-box input:disabled {
+  cursor: default;
+}
+.ask-note {
+  margin: -4px 4px 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
+}
 .ask-send {
   display: grid;
   place-items: center;
